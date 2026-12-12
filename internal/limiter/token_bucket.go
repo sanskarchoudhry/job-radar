@@ -12,7 +12,7 @@ type TokenBucket struct {
 	mu         sync.Mutex
 	tokens     float64
 	maxTokens  float64
-	refillRate float64 // tokens per second
+	refillRate float64
 	lastRefill time.Time
 }
 
@@ -47,7 +47,7 @@ func (tb *TokenBucket) Wait(ctx context.Context) error {
 	}
 
 	deficit := 1.0 - tb.tokens
-	tb.tokens -= 1.0 // Reserve slot for this caller to prevent thundering herd
+	tb.tokens -= 1.0
 	waitDur := time.Duration((deficit / tb.refillRate) * float64(time.Second))
 	tb.mu.Unlock()
 
