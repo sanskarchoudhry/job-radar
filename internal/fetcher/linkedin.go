@@ -22,6 +22,7 @@ type LinkedInFetcher struct {
 	queries     []LinkedInQuery
 	dedup       domain.DedupRepository
 	baseURL     string
+	maxAge      time.Duration
 	client      *http.Client
 	detailDelay time.Duration
 }
@@ -32,10 +33,14 @@ func NewLinkedInFetcher(
 	queries []LinkedInQuery,
 	dedup domain.DedupRepository,
 	baseURL string,
+	maxAge time.Duration,
 	client *http.Client,
 ) *LinkedInFetcher {
 	if baseURL == "" {
 		baseURL = "https://www.linkedin.com"
+	}
+	if maxAge <= 0 {
+		maxAge = time.Hour
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
@@ -44,6 +49,7 @@ func NewLinkedInFetcher(
 		queries:     queries,
 		dedup:       dedup,
 		baseURL:     strings.TrimRight(baseURL, "/"),
+		maxAge:      maxAge,
 		client:      client,
 		detailDelay: 1200 * time.Millisecond,
 	}
@@ -104,8 +110,8 @@ func (l *LinkedInFetcher) searchGuest(ctx context.Context, q LinkedInQuery) ([]d
 	params := url.Values{}
 	params.Set("keywords", q.Keywords)
 	params.Set("location", q.Location)
-	params.Set("f_TPR", "r3600") // Past 60 minutes
-	params.Set("f_JT", "F")      // Full-time only
+	params.Set("f_TPR", fmt.Sprintf("r%d", int(l.maxAge.Seconds())))
+	params.Set("f_JT", "F")
 	params.Set("start", "0")
 
 	endpoint := l.baseURL + "/jobs-guest/jobs/api/seeMoreJobPostings/search?" + params.Encode()

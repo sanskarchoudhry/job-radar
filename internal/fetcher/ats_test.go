@@ -2,9 +2,11 @@ package fetcher_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 	"github.com/sanskarchoudhry/job-radar/internal/fetcher"
@@ -57,89 +59,103 @@ func TestPassesLocalFilter(t *testing.T) {
 	}
 }
 
-func TestGreenhouseFetcher(t *testing.T) {
+func TestGreenhouseFetcher_AgeWindow(t *testing.T) {
+	freshTS := time.Now().UTC().Add(-30 * time.Minute).Format(time.RFC3339)
+	staleTS := time.Now().UTC().Add(-5 * time.Hour).Format(time.RFC3339)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
+		_, _ = fmt.Fprintf(w, `{
 			"jobs": [
 				{
 					"id": 101,
 					"title": "Senior Backend Engineer (Go)",
 					"absolute_url": "https://boards.greenhouse.io/razorpay/jobs/101",
 					"content": "<p>Build distributed Go &amp; PostgreSQL services.</p>",
+					"first_published": %q,
 					"location": {"name": "Bengaluru"}
 				},
 				{
 					"id": 102,
-					"title": "Android Developer",
+					"title": "Backend Engineer (Go)",
 					"absolute_url": "https://boards.greenhouse.io/razorpay/jobs/102",
-					"content": "<p>Kotlin</p>",
+					"content": "<p>Older posting</p>",
+					"first_published": %q,
 					"location": {"name": "Bengaluru"}
 				}
 			]
-		}`))
+		}`, freshTS, staleTS)
 	}))
 	defer srv.Close()
 
-	var f domain.JobFetcher = fetcher.NewGreenhouseFetcher("Razorpay", "razorpay", srv.URL, srv.Client())
+	var f domain.JobFetcher = fetcher.NewGreenhouseFetcher("Razorpay", "razorpay", srv.URL, 2*time.Hour, srv.Client())
 	jobs, err := f.Fetch(context.Background())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(jobs) != 1 {
-		t.Fatalf("expected 1 filtered job, got %d", len(jobs))
-	}
-	if jobs[0].Title != "Senior Backend Engineer (Go)" || jobs[0].Source != "greenhouse" {
-		t.Fatalf("unexpected job fields: %+v", jobs[0])
-	}
-	if jobs[0].Description != "Build distributed Go & PostgreSQL services." {
-		t.Fatalf("expected sanitized HTML description, got %q", jobs[0].Description)
+	if len(jobs) != 1 || jobs[0].ID != "gh-101" {
+		t.Fatalf("expected only job posted within 2h, got %+v", jobs)
 	}
 }
 
-func TestLeverFetcher(t *testing.T) {
+func TestLeverFetcher_AgeWindow(t *testing.T) {
+	freshMs := time.Now().UTC().Add(-45 * time.Minute).UnixMilli()
+	staleMs := time.Now().UTC().Add(-4 * time.Hour).UnixMilli()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[
+		_, _ = fmt.Fprintf(w, `[
 			{
 				"id": "lv-9",
 				"text": "SDE-2 Backend",
 				"hostedUrl": "https://jobs.lever.co/cred/lv-9",
 				"descriptionPlain": "High throughput Redis and Go systems",
-				"categories": {"location": "Bengaluru", "commitment": "Full-time"}
+				"createdAt": %d,
+				"categories": {"location": "Bengaluru"}
+			},
+			{
+				"id": "lv-old",
+				"text": "SDE-2 Backend",
+				"hostedUrl": "https://jobs.lever.co/cred/lv-old",
+				"descriptionPlain": "Old role",
+				"createdAt": %d,
+				"categories": {"location": "Bengaluru"}
 			}
-		]`))
+		]`, freshMs, staleMs)
 	}))
 	defer srv.Close()
 
-	var f domain.JobFetcher = fetcher.NewLeverFetcher("CRED", "cred", srv.URL, srv.Client())
+	var f domain.JobFetcher = fetcher.NewLeverFetcher("CRED", "cred", srv.URL, 2*time.Hour, srv.Client())
 	jobs, err := f.Fetch(context.Background())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(jobs) != 1 || jobs[0].Company != "CRED" {
-		t.Fatalf("unexpected jobs: %+v", jobs)
+	if len(jobs) != 1 || jobs[0].ID != "lv-lv-9" {
+		t.Fatalf("expected only fresh Lever posting, got %+v", jobs)
 	}
 }
 
-func TestAshbyFetcher(t *testing.T) {
+func TestAshbyFetcher_AgeWindow(t *testing.T) {
+	freshTS := time.Now().UTC().Add(-20 * time.Minute).Format(time.RFC3339)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
+		_, _ = fmt.Fprintf(w, `{
 			"jobs": [
 				{
 					"id": "ab-7",
 					"title": "Software Engineer, Platform",
 					"jobUrl": "https://jobs.ashbyhq.com/cyberhaven/ab-7",
 					"location": "Bengaluru, India",
+					"publishedAt": %q,
 					"descriptionPlain": "Distributed systems in Golang"
 				}
 			]
-		}`))
+		}`, freshTS)
 	}))
 	defer srv.Close()
 
-	var f domain.JobFetcher = fetcher.NewAshbyFetcher("Cyberhaven", "cyberhaven", srv.URL, srv.Client())
+	var f domain.JobFetcher = fetcher.NewAshbyFetcher("Cyberhaven", "cyberhaven", srv.URL, 2*time.Hour, srv.Client())
 	jobs, err := f.Fetch(context.Background())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

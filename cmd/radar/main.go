@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sanskarchoudhry/job-radar/internal/config"
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 	"github.com/sanskarchoudhry/job-radar/internal/fetcher"
 	"github.com/sanskarchoudhry/job-radar/internal/limiter"
@@ -32,6 +34,13 @@ type companyConfig struct {
 }
 
 func main() {
+	since := flag.Duration("since", 2*time.Hour, "only fetch jobs posted within this window (e.g. 1h, 2h, 24h, 0 for all)")
+	flag.Parse()
+
+	if err := config.LoadDotEnv(".env"); err != nil {
+		log.Printf("[warn] load .env: %v\n", err)
+	}
+
 	apiKey := os.Getenv("GEMINI_API_KEY")
 	if apiKey == "" {
 		log.Println("[warn] GEMINI_API_KEY not set; falling back to offline keyword scoring")
@@ -45,7 +54,7 @@ func main() {
 		log.Fatalf("init dedup store: %v", err)
 	}
 
-	fetchers, err := buildFetchers("companies.json", dedup)
+	fetchers, err := buildFetchers("companies.json", dedup, *since)
 	if err != nil {
 		log.Fatalf("load fetchers: %v", err)
 	}
@@ -56,7 +65,6 @@ func main() {
 
 	var subWG sync.WaitGroup
 
-	// Subscriber 1: Persist qualified roles to Excel
 	subWG.Add(1)
 	go func() {
 		defer subWG.Done()
@@ -74,7 +82,6 @@ func main() {
 		}
 	}()
 
-	// Subscriber 2: GNOME desktop alert for >= 8/10 matches
 	subWG.Add(1)
 	go func() {
 		defer subWG.Done()
@@ -88,7 +95,6 @@ func main() {
 		}
 	}()
 
-	// ~13 RPM with burst 1 keeps free-tier Gemini well inside quota
 	rateLimiter := limiter.NewTokenBucket(1, 13.0/60.0)
 	aiScorer := scorer.NewGeminiScorer(apiKey, "", nil, nil)
 
@@ -111,14 +117,17 @@ func main() {
 		log.Fatalf("pipeline run failed: %v", err)
 	}
 
-	fmt.Printf("[%s] Done in %s | fetched=%d unseen=%d qualified=%d high_fit=%d errors=%d\n",
+	usage := aiScorer.Usage()
+	fmt.Printf("[%s] Done in %s (window=%s) | fetched=%d unseen=%d qualified=%d high_fit=%d errors=%d | llm_calls=%d tokens=%d (in=%d out=%d)\n",
 		time.Now().Format("15:04"),
 		time.Since(start).Round(time.Millisecond),
+		*since,
 		stats.Fetched, stats.Unseen, stats.Qualified, stats.HighFit, stats.Errors,
+		usage.APICalls, usage.TotalTokens, usage.InputTokens, usage.OutputTokens,
 	)
 }
 
-func buildFetchers(path string, dedup domain.DedupRepository) ([]domain.JobFetcher, error) {
+func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Duration) ([]domain.JobFetcher, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -132,21 +141,21 @@ func buildFetchers(path string, dedup domain.DedupRepository) ([]domain.JobFetch
 	for _, t := range targets {
 		switch strings.ToLower(t.ATS) {
 		case "greenhouse":
-			fetchers = append(fetchers, fetcher.NewGreenhouseFetcher(t.Name, t.Slug, "", nil))
+			fetchers = append(fetchers, fetcher.NewGreenhouseFetcher(t.Name, t.Slug, "", maxAge, nil))
 		case "lever":
-			fetchers = append(fetchers, fetcher.NewLeverFetcher(t.Name, t.Slug, "", nil))
+			fetchers = append(fetchers, fetcher.NewLeverFetcher(t.Name, t.Slug, "", maxAge, nil))
 		case "ashby":
-			fetchers = append(fetchers, fetcher.NewAshbyFetcher(t.Name, t.Slug, "", nil))
+			fetchers = append(fetchers, fetcher.NewAshbyFetcher(t.Name, t.Slug, "", maxAge, nil))
 		case "workday":
-			fetchers = append(fetchers, fetcher.NewWorkdayFetcher(t.Name, t.Host, t.Slug, t.Site, nil))
+			fetchers = append(fetchers, fetcher.NewWorkdayFetcher(t.Name, t.Host, t.Slug, t.Site, maxAge, nil))
 		}
 	}
 
-	// Add LinkedIn past-hour guest search for Bengaluru and Delhi NCR
 	fetchers = append(fetchers, fetcher.NewLinkedInFetcher([]fetcher.LinkedInQuery{
 		{Keywords: "Golang OR Backend Software Engineer", Location: "Bengaluru"},
 		{Keywords: "Golang OR Backend Software Engineer", Location: "Delhi NCR"},
-	}, dedup, "", nil))
+		{Keywords: "Golang OR Backend Software Engineer", Location: "Gurugram"},
+	}, dedup, "", maxAge, nil))
 
 	return fetchers, nil
 }

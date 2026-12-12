@@ -13,6 +13,7 @@ type RawJob struct {
 	Location    string
 	URL         string
 	Description string
+	PostedAt    time.Time
 	FetchedAt   time.Time
 }
 

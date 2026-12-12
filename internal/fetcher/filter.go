@@ -4,11 +4,20 @@ import (
 	"html"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 )
 
 var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
+
+// IsWithinAge returns true if maxAge <= 0, if postedAt is unknown, or if postedAt is within maxAge.
+func IsWithinAge(postedAt time.Time, maxAge time.Duration) bool {
+	if maxAge <= 0 || postedAt.IsZero() {
+		return true
+	}
+	return time.Since(postedAt) <= maxAge
+}
 
 // PassesLocalFilter drops clearly irrelevant roles and non-India/non-remote locations
 // before deduplication or LLM scoring to save API quota.

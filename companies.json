@@ -1,32 +1,26 @@
 [
+  { "name": "PAR Technology", "ats": "ashby", "slug": "par%20technology" },
+  { "name": "Ema", "ats": "ashby", "slug": "ema" },
+  { "name": "Bolna AI", "ats": "ashby", "slug": "bolna" },
+  { "name": "APEXX Global", "ats": "ashby", "slug": "apexx" },
   { "name": "Cyberhaven", "ats": "ashby", "slug": "cyberhaven" },
   { "name": "Trail", "ats": "ashby", "slug": "trailhq" },
   { "name": "Linear", "ats": "ashby", "slug": "linear" },
   { "name": "Supabase", "ats": "ashby", "slug": "supabase" },
   { "name": "Ramp", "ats": "ashby", "slug": "ramp" },
 
-  { "name": "Razorpay", "ats": "greenhouse", "slug": "razorpay" },
-  { "name": "Postman", "ats": "greenhouse", "slug": "postman" },
-  { "name": "BrowserStack", "ats": "greenhouse", "slug": "browserstack" },
-  { "name": "Groww", "ats": "greenhouse", "slug": "groww" },
-  { "name": "PhonePe", "ats": "greenhouse", "slug": "phonepe" },
-  { "name": "Slice", "ats": "greenhouse", "slug": "slice" },
-  { "name": "CoinSwitch", "ats": "greenhouse", "slug": "coinswitch" },
-  { "name": "Chargebee", "ats": "greenhouse", "slug": "chargebee" },
-  { "name": "CleverTap", "ats": "greenhouse", "slug": "clevertap" },
-  { "name": "Harness", "ats": "greenhouse", "slug": "harness" },
+  { "name": "Endor Labs", "ats": "greenhouse", "slug": "endorlabs" },
+  { "name": "Pure Storage", "ats": "greenhouse", "slug": "purestorage" },
+  { "name": "BitGo", "ats": "greenhouse", "slug": "bitgo" },
+  { "name": "Machinify India", "ats": "greenhouse", "slug": "machinify-india" },
+  { "name": "Coupang", "ats": "greenhouse", "slug": "coupang" },
   { "name": "Rubrik", "ats": "greenhouse", "slug": "rubrik" },
-  { "name": "Cohesity", "ats": "greenhouse", "slug": "cohesity" },
   { "name": "Stripe", "ats": "greenhouse", "slug": "stripe" },
   { "name": "Databricks", "ats": "greenhouse", "slug": "databricks" },
 
-  { "name": "Zepto", "ats": "lever", "slug": "zepto" },
   { "name": "CRED", "ats": "lever", "slug": "cred" },
   { "name": "Meesho", "ats": "lever", "slug": "meesho" },
-  { "name": "Upstox", "ats": "lever", "slug": "upstox" },
   { "name": "Paytm", "ats": "lever", "slug": "paytm" },
-  { "name": "ShareChat", "ats": "lever", "slug": "sharechat" },
-  { "name": "HighLevel", "ats": "lever", "slug": "highlevel" },
 
   {
     "name": "Walmart Global Tech",
@@ -41,12 +35,5 @@
     "host": "salesforce.wd12.myworkdayjobs.com",
     "slug": "salesforce",
     "site": "External_Career_Site"
-  },
-  {
-    "name": "Intuit",
-    "ats": "workday",
-    "host": "intuit.wd1.myworkdayjobs.com",
-    "slug": "intuit",
-    "site": "Intuit"
   }
 ]

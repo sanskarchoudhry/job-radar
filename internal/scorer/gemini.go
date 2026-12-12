@@ -8,16 +8,28 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 )
 
+type TokenUsage struct {
+	APICalls     int64
+	InputTokens  int64
+	OutputTokens int64
+	TotalTokens  int64
+}
+
 type GeminiScorer struct {
-	apiKey  string
-	baseURL string
-	models  []string
-	client  *http.Client
+	apiKey       string
+	baseURL      string
+	models       []string
+	client       *http.Client
+	apiCalls     atomic.Int64
+	inputTokens  atomic.Int64
+	outputTokens atomic.Int64
+	totalTokens  atomic.Int64
 }
 
 var _ domain.JobScorer = (*GeminiScorer)(nil)
@@ -37,6 +49,15 @@ func NewGeminiScorer(apiKey, baseURL string, models []string, client *http.Clien
 		baseURL: strings.TrimRight(baseURL, "/"),
 		models:  models,
 		client:  client,
+	}
+}
+
+func (g *GeminiScorer) Usage() TokenUsage {
+	return TokenUsage{
+		APICalls:     g.apiCalls.Load(),
+		InputTokens:  g.inputTokens.Load(),
+		OutputTokens: g.outputTokens.Load(),
+		TotalTokens:  g.totalTokens.Load(),
 	}
 }
 
@@ -132,6 +153,11 @@ Description:
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
+		UsageMetadata struct {
+			PromptTokenCount     int64 `json:"promptTokenCount"`
+			CandidatesTokenCount int64 `json:"candidatesTokenCount"`
+			TotalTokenCount      int64 `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(body, &apiResp); err != nil {
 		return domain.Evaluation{}, err
@@ -139,6 +165,11 @@ Description:
 	if len(apiResp.Candidates) == 0 || len(apiResp.Candidates[0].Content.Parts) == 0 {
 		return domain.Evaluation{}, fmt.Errorf("empty response from %s", modelName)
 	}
+
+	g.apiCalls.Add(1)
+	g.inputTokens.Add(apiResp.UsageMetadata.PromptTokenCount)
+	g.outputTokens.Add(apiResp.UsageMetadata.CandidatesTokenCount)
+	g.totalTokens.Add(apiResp.UsageMetadata.TotalTokenCount)
 
 	var eval domain.Evaluation
 	if err := json.Unmarshal([]byte(apiResp.Candidates[0].Content.Parts[0].Text), &eval); err != nil {

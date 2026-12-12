@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -122,6 +123,7 @@ func (o *Orchestrator) fetchAll(ctx context.Context) ([]domain.RawJob, int) {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
+				slog.Warn("fetcher failed", "source", fetcher.Name(), "err", err)
 				errCount++
 				return
 			}
@@ -159,13 +161,13 @@ func (o *Orchestrator) scoreAndPublish(ctx context.Context, jobs []domain.RawJob
 
 				eval, err := o.scorer.Evaluate(ctx, job)
 				if err != nil {
+					slog.Warn("scorer failed", "company", job.Company, "title", job.Title, "err", err)
 					mu.Lock()
 					errCount++
 					mu.Unlock()
 					continue
 				}
 
-				// Mark evaluated URLs seen even if rejected so future runs skip them
 				o.dedup.Mark(job.URL)
 
 				if !eval.IsFullTime || eval.Score < o.cfg.MinLogScore {

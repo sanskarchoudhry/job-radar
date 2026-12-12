@@ -13,7 +13,7 @@ import (
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 )
 
-const maxResponseBytes = 5 << 20 // 5 MB safety limit per board response
+const maxResponseBytes = 25 << 20
 
 func defaultHTTPClient(c *http.Client) *http.Client {
 	if c != nil {
@@ -46,18 +46,32 @@ func getJSON(ctx context.Context, client *http.Client, targetURL string, dst any
 	return json.Unmarshal(body, dst)
 }
 
+func parseISO8601(raw string) time.Time {
+	if raw == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.UTC()
+	}
+	if t, err := time.Parse("2006-01-02T15:04:05-0700", raw); err == nil {
+		return t.UTC()
+	}
+	return time.Time{}
+}
+
 // --- Greenhouse ---
 
 type GreenhouseFetcher struct {
 	company string
 	slug    string
 	baseURL string
+	maxAge  time.Duration
 	client  *http.Client
 }
 
 var _ domain.JobFetcher = (*GreenhouseFetcher)(nil)
 
-func NewGreenhouseFetcher(company, slug, baseURL string, client *http.Client) *GreenhouseFetcher {
+func NewGreenhouseFetcher(company, slug, baseURL string, maxAge time.Duration, client *http.Client) *GreenhouseFetcher {
 	if baseURL == "" {
 		baseURL = "https://boards-api.greenhouse.io"
 	}
@@ -65,6 +79,7 @@ func NewGreenhouseFetcher(company, slug, baseURL string, client *http.Client) *G
 		company: company,
 		slug:    slug,
 		baseURL: strings.TrimRight(baseURL, "/"),
+		maxAge:  maxAge,
 		client:  defaultHTTPClient(client),
 	}
 }
@@ -75,11 +90,13 @@ func (f *GreenhouseFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) 
 	endpoint := fmt.Sprintf("%s/v1/boards/%s/jobs?content=true", f.baseURL, f.slug)
 	var payload struct {
 		Jobs []struct {
-			ID          int    `json:"id"`
-			Title       string `json:"title"`
-			AbsoluteURL string `json:"absolute_url"`
-			Content     string `json:"content"`
-			Location    struct {
+			ID             int    `json:"id"`
+			Title          string `json:"title"`
+			AbsoluteURL    string `json:"absolute_url"`
+			Content        string `json:"content"`
+			FirstPublished string `json:"first_published"`
+			UpdatedAt      string `json:"updated_at"`
+			Location       struct {
 				Name string `json:"name"`
 			} `json:"location"`
 		} `json:"jobs"`
@@ -91,6 +108,14 @@ func (f *GreenhouseFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) 
 	now := time.Now().UTC()
 	var out []domain.RawJob
 	for _, j := range payload.Jobs {
+		postedAt := parseISO8601(j.FirstPublished)
+		if postedAt.IsZero() {
+			postedAt = parseISO8601(j.UpdatedAt)
+		}
+		if !IsWithinAge(postedAt, f.maxAge) {
+			continue
+		}
+
 		raw := domain.RawJob{
 			ID:          fmt.Sprintf("gh-%d", j.ID),
 			Source:      "greenhouse",
@@ -99,6 +124,7 @@ func (f *GreenhouseFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) 
 			Location:    j.Location.Name,
 			URL:         j.AbsoluteURL,
 			Description: CleanText(j.Content, 3500),
+			PostedAt:    postedAt,
 			FetchedAt:   now,
 		}
 		if PassesLocalFilter(raw) {
@@ -114,12 +140,13 @@ type LeverFetcher struct {
 	company string
 	slug    string
 	baseURL string
+	maxAge  time.Duration
 	client  *http.Client
 }
 
 var _ domain.JobFetcher = (*LeverFetcher)(nil)
 
-func NewLeverFetcher(company, slug, baseURL string, client *http.Client) *LeverFetcher {
+func NewLeverFetcher(company, slug, baseURL string, maxAge time.Duration, client *http.Client) *LeverFetcher {
 	if baseURL == "" {
 		baseURL = "https://api.lever.co"
 	}
@@ -127,6 +154,7 @@ func NewLeverFetcher(company, slug, baseURL string, client *http.Client) *LeverF
 		company: company,
 		slug:    slug,
 		baseURL: strings.TrimRight(baseURL, "/"),
+		maxAge:  maxAge,
 		client:  defaultHTTPClient(client),
 	}
 }
@@ -140,6 +168,7 @@ func (f *LeverFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 		Text             string `json:"text"`
 		HostedURL        string `json:"hostedUrl"`
 		DescriptionPlain string `json:"descriptionPlain"`
+		CreatedAt        int64  `json:"createdAt"`
 		Categories       struct {
 			Location string `json:"location"`
 		} `json:"categories"`
@@ -151,6 +180,14 @@ func (f *LeverFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	now := time.Now().UTC()
 	var out []domain.RawJob
 	for _, p := range postings {
+		var postedAt time.Time
+		if p.CreatedAt > 0 {
+			postedAt = time.UnixMilli(p.CreatedAt).UTC()
+		}
+		if !IsWithinAge(postedAt, f.maxAge) {
+			continue
+		}
+
 		raw := domain.RawJob{
 			ID:          "lv-" + p.ID,
 			Source:      "lever",
@@ -159,6 +196,7 @@ func (f *LeverFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 			Location:    p.Categories.Location,
 			URL:         p.HostedURL,
 			Description: CleanText(p.DescriptionPlain, 3500),
+			PostedAt:    postedAt,
 			FetchedAt:   now,
 		}
 		if PassesLocalFilter(raw) {
@@ -174,12 +212,13 @@ type AshbyFetcher struct {
 	company string
 	slug    string
 	baseURL string
+	maxAge  time.Duration
 	client  *http.Client
 }
 
 var _ domain.JobFetcher = (*AshbyFetcher)(nil)
 
-func NewAshbyFetcher(company, slug, baseURL string, client *http.Client) *AshbyFetcher {
+func NewAshbyFetcher(company, slug, baseURL string, maxAge time.Duration, client *http.Client) *AshbyFetcher {
 	if baseURL == "" {
 		baseURL = "https://api.ashbyhq.com"
 	}
@@ -187,6 +226,7 @@ func NewAshbyFetcher(company, slug, baseURL string, client *http.Client) *AshbyF
 		company: company,
 		slug:    slug,
 		baseURL: strings.TrimRight(baseURL, "/"),
+		maxAge:  maxAge,
 		client:  defaultHTTPClient(client),
 	}
 }
@@ -202,6 +242,7 @@ func (f *AshbyFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 			JobURL           string `json:"jobUrl"`
 			Location         string `json:"location"`
 			DescriptionPlain string `json:"descriptionPlain"`
+			PublishedAt      string `json:"publishedAt"`
 		} `json:"jobs"`
 	}
 	if err := getJSON(ctx, f.client, endpoint, &payload); err != nil {
@@ -211,6 +252,11 @@ func (f *AshbyFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	now := time.Now().UTC()
 	var out []domain.RawJob
 	for _, j := range payload.Jobs {
+		postedAt := parseISO8601(j.PublishedAt)
+		if !IsWithinAge(postedAt, f.maxAge) {
+			continue
+		}
+
 		raw := domain.RawJob{
 			ID:          "ab-" + j.ID,
 			Source:      "ashby",
@@ -219,6 +265,7 @@ func (f *AshbyFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 			Location:    j.Location,
 			URL:         j.JobURL,
 			Description: CleanText(j.DescriptionPlain, 3500),
+			PostedAt:    postedAt,
 			FetchedAt:   now,
 		}
 		if PassesLocalFilter(raw) {
@@ -235,12 +282,13 @@ type WorkdayFetcher struct {
 	baseURL string
 	slug    string
 	site    string
+	maxAge  time.Duration
 	client  *http.Client
 }
 
 var _ domain.JobFetcher = (*WorkdayFetcher)(nil)
 
-func NewWorkdayFetcher(company, host, slug, site string, client *http.Client) *WorkdayFetcher {
+func NewWorkdayFetcher(company, host, slug, site string, maxAge time.Duration, client *http.Client) *WorkdayFetcher {
 	base := host
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
 		base = "https://" + base
@@ -250,6 +298,7 @@ func NewWorkdayFetcher(company, host, slug, site string, client *http.Client) *W
 		baseURL: strings.TrimRight(base, "/"),
 		slug:    slug,
 		site:    site,
+		maxAge:  maxAge,
 		client:  defaultHTTPClient(client),
 	}
 }
@@ -300,7 +349,7 @@ func (f *WorkdayFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	now := time.Now().UTC()
 	var out []domain.RawJob
 	for _, p := range searchResp.JobPostings {
-		if !strings.EqualFold(strings.TrimSpace(p.PostedOn), "Posted Today") {
+		if f.maxAge > 0 && !strings.EqualFold(strings.TrimSpace(p.PostedOn), "Posted Today") {
 			continue
 		}
 
