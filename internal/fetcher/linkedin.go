@@ -1,0 +1,244 @@
+package fetcher
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/sanskarchoudhry/job-radar/internal/domain"
+	"golang.org/x/net/html"
+)
+
+type LinkedInQuery struct {
+	Keywords string
+	Location string
+}
+
+type LinkedInFetcher struct {
+	queries     []LinkedInQuery
+	dedup       domain.DedupRepository
+	baseURL     string
+	client      *http.Client
+	detailDelay time.Duration
+}
+
+var _ domain.JobFetcher = (*LinkedInFetcher)(nil)
+
+func NewLinkedInFetcher(
+	queries []LinkedInQuery,
+	dedup domain.DedupRepository,
+	baseURL string,
+	client *http.Client,
+) *LinkedInFetcher {
+	if baseURL == "" {
+		baseURL = "https://www.linkedin.com"
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &LinkedInFetcher{
+		queries:     queries,
+		dedup:       dedup,
+		baseURL:     strings.TrimRight(baseURL, "/"),
+		client:      client,
+		detailDelay: 1200 * time.Millisecond,
+	}
+}
+
+func (l *LinkedInFetcher) Name() string { return "linkedin:guest" }
+
+func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
+	var (
+		results   []domain.RawJob
+		seenBatch = make(map[string]struct{})
+		lastErr   error
+		anyOK     bool
+	)
+
+	for _, q := range l.queries {
+		cards, err := l.searchGuest(ctx, q)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		anyOK = true
+
+		for _, card := range cards {
+			if _, dup := seenBatch[card.URL]; dup {
+				continue
+			}
+			seenBatch[card.URL] = struct{}{}
+
+			if (l.dedup != nil && l.dedup.Has(card.URL)) || !PassesLocalFilter(card) {
+				continue
+			}
+
+			if l.detailDelay > 0 {
+				select {
+				case <-ctx.Done():
+					return results, ctx.Err()
+				case <-time.After(l.detailDelay):
+				}
+			}
+
+			desc, err := l.fetchJobDescription(ctx, card.ID)
+			if err != nil {
+				continue
+			}
+			card.Description = desc
+			results = append(results, card)
+		}
+	}
+
+	if !anyOK && lastErr != nil {
+		return nil, lastErr
+	}
+	return results, nil
+}
+
+func (l *LinkedInFetcher) searchGuest(ctx context.Context, q LinkedInQuery) ([]domain.RawJob, error) {
+	params := url.Values{}
+	params.Set("keywords", q.Keywords)
+	params.Set("location", q.Location)
+	params.Set("f_TPR", "r3600") // Past 60 minutes
+	params.Set("f_JT", "F")      // Full-time only
+	params.Set("start", "0")
+
+	endpoint := l.baseURL + "/jobs-guest/jobs/api/seeMoreJobPostings/search?" + params.Encode()
+	body, err := l.getHTML(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return parseLinkedInCards(body), nil
+}
+
+func (l *LinkedInFetcher) fetchJobDescription(ctx context.Context, jobID string) (string, error) {
+	endpoint := fmt.Sprintf("%s/jobs-guest/jobs/api/jobPosting/%s", l.baseURL, jobID)
+	body, err := l.getHTML(ctx, endpoint)
+	if err != nil {
+		return "", err
+	}
+	return CleanText(body, 3500), nil
+}
+
+func (l *LinkedInFetcher) getHTML(ctx context.Context, targetURL string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+
+	resp, err := l.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("linkedin HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func parseLinkedInCards(rawHTML string) []domain.RawJob {
+	doc, err := html.Parse(strings.NewReader(rawHTML))
+	if err != nil {
+		return nil
+	}
+
+	var jobs []domain.RawJob
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "div" && hasClass(n, "base-card") {
+			if job, ok := extractLinkedInCard(n); ok {
+				jobs = append(jobs, job)
+			}
+			return
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return jobs
+}
+
+func extractLinkedInCard(card *html.Node) (domain.RawJob, bool) {
+	job := domain.RawJob{
+		Source:    "linkedin",
+		FetchedAt: time.Now().UTC(),
+	}
+
+	for _, attr := range card.Attr {
+		if attr.Key == "data-entity-urn" {
+			parts := strings.Split(attr.Val, ":")
+			job.ID = parts[len(parts)-1]
+		}
+	}
+
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			switch {
+			case n.Data == "a" && hasClass(n, "base-card__full-link"):
+				for _, attr := range n.Attr {
+					if attr.Key == "href" {
+						job.URL = strings.Split(attr.Val, "?")[0]
+					}
+				}
+			case hasClass(n, "base-search-card__title"):
+				job.Title = strings.TrimSpace(textContent(n))
+			case hasClass(n, "base-search-card__subtitle"):
+				job.Company = strings.TrimSpace(textContent(n))
+			case hasClass(n, "job-search-card__location"):
+				job.Location = strings.TrimSpace(textContent(n))
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(card)
+
+	if job.ID == "" || job.Title == "" || job.URL == "" {
+		return domain.RawJob{}, false
+	}
+	return job, true
+}
+
+func hasClass(n *html.Node, target string) bool {
+	for _, a := range n.Attr {
+		if a.Key == "class" {
+			for _, cls := range strings.Fields(a.Val) {
+				if cls == target {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func textContent(n *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(curr *html.Node) {
+		if curr.Type == html.TextNode {
+			b.WriteString(curr.Data)
+		}
+		for c := curr.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return b.String()
+}
