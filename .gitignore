@@ -1,0 +1,12 @@
+# Compiled binary
+/job-radar
+
+# Local state & generated tracker
+seen.json
+*.tmp
+*.xlsx
+*.log
+
+# Secrets & environment variables
+.env
+*.env
