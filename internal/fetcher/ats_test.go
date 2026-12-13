@@ -19,8 +19,8 @@ func TestPassesLocalFilter(t *testing.T) {
 		want bool
 	}{
 		{
-			name: "accepts Go backend role in Bengaluru",
-			job:  domain.RawJob{Title: "Software Engineer II - Backend (Golang)", Location: "Bengaluru, India"},
+			name: "accepts Go backend role anywhere in India (Jaipur, Pune, Chennai, Hyderabad)",
+			job:  domain.RawJob{Title: "Software Engineer II - Golang", Location: "Jaipur, Rajasthan, India"},
 			want: true,
 		},
 		{
@@ -34,13 +34,23 @@ func TestPassesLocalFilter(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "rejects principal or director roles",
-			job:  domain.RawJob{Title: "Principal Backend Engineer", Location: "Gurugram"},
+			name: "rejects staff, lead, principal, or SWE-3 roles",
+			job:  domain.RawJob{Title: "Staff Software Engineer - Backend", Location: "Bengaluru, India"},
 			want: false,
 		},
 		{
-			name: "rejects US-only location",
-			job:  domain.RawJob{Title: "Backend Engineer - Go", Location: "San Francisco, CA, United States"},
+			name: "rejects Lead role",
+			job:  domain.RawJob{Title: "Lead Software Engineer", Location: "Chennai, India"},
+			want: false,
+		},
+		{
+			name: "rejects non-India ATS cities like Dublin or Prague",
+			job:  domain.RawJob{Title: "Software Engineer", Location: "Dublin, Ireland"},
+			want: false,
+		},
+		{
+			name: "rejects US remote role",
+			job:  domain.RawJob{Title: "Software Engineer", Location: "Remote - US"},
 			want: false,
 		},
 		{
@@ -69,7 +79,7 @@ func TestGreenhouseFetcher_AgeWindow(t *testing.T) {
 			"jobs": [
 				{
 					"id": 101,
-					"title": "Senior Backend Engineer (Go)",
+					"title": "Backend Engineer (Go)",
 					"absolute_url": "https://boards.greenhouse.io/razorpay/jobs/101",
 					"content": "<p>Build distributed Go &amp; PostgreSQL services.</p>",
 					"first_published": %q,

@@ -35,7 +35,6 @@ func IsWorkdayWithinAge(postedOn string, maxAge time.Duration) bool {
 	if strings.Contains(s, "30+") {
 		return false
 	}
-	// Parse "posted N days ago"
 	for _, field := range strings.Fields(s) {
 		if days, err := strconv.Atoi(field); err == nil && days > 0 {
 			return time.Duration(days)*24*time.Hour <= maxAge
@@ -44,14 +43,16 @@ func IsWorkdayWithinAge(postedOn string, maxAge time.Duration) bool {
 	return false
 }
 
-// PassesLocalFilter drops irrelevant roles, excluded primary stacks, and out-of-scope locations
+// PassesLocalFilter drops over-leveled titles, excluded primary stacks, and non-India locations
 // before deduplication or LLM scoring to save API quota.
 func PassesLocalFilter(j domain.RawJob) bool {
 	title := strings.ToLower(j.Title)
-	loc := strings.ToLower(j.Location)
+	loc := strings.ToLower(strings.TrimSpace(j.Location))
 
 	blocked := []string{
-		"intern", "principal", "director", "vp ", "head of", "manager",
+		"intern", "principal", "staff", "lead", "architect", "distinguished", "fellow",
+		"director", "vp ", "head of", "manager", "mgr",
+		"software engineer 3", "software engineer iii", "swe 3", "swe-3", "sde 3", "sde-3", "sde iii",
 		"android", "ios", "flutter", "qa", "sdet", "data scientist",
 		"recruiter", "sales", "marketing", "product designer", "finance",
 		"java ", "java/", "spring boot", ".net", "c#", "php", "ruby",
@@ -80,26 +81,38 @@ func PassesLocalFilter(j domain.RawJob) bool {
 	}
 
 	if loc != "" {
+		outOfScope := []string{
+			"united states", "usa", "u.s.", "san francisco", "new york",
+			"seattle", "austin", "lehi", "brooklyn park", "santa clara", "missouri",
+			"london", "uk", "united kingdom", "ireland", "dublin",
+			"germany", "berlin", "poland", "czech", "prague", "lisbon",
+			"israel", "canada", "toronto", "korea", "seoul",
+			"uae", "dubai", "turkey", "ankara", "mexico", "australia", "japan",
+		}
+		hasIndiaOrAPAC := strings.Contains(loc, "india") || strings.Contains(loc, "apac") || strings.Contains(loc, "anywhere")
+		if !hasIndiaOrAPAC {
+			for _, badLoc := range outOfScope {
+				if strings.Contains(loc, badLoc) {
+					return false
+				}
+			}
+		}
+
 		inScope := []string{
-			"india", "bengaluru", "bangalore", "delhi", "gurgaon", "gurugram",
-			"noida", "hyderabad", "pune", "chennai", "mumbai", "kolkata",
-			"remote", "anywhere",
+			"india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai",
+			"mumbai", "delhi", "ncr", "gurgaon", "gurugram", "noida",
+			"jaipur", "kolkata", "ahmedabad", "kochi", "trivandrum", "thiruvananthapuram",
+			"chandigarh", "indore", "coimbatore", "bhubaneswar", "nagpur", "vadodara",
+			"karnataka", "maharashtra", "telangana", "tamil nadu", "haryana",
+			"uttar pradesh", "rajasthan", "kerala", "gujarat", "west bengal",
+			"remote", "apac", "anywhere",
 		}
 		for _, okLoc := range inScope {
 			if strings.Contains(loc, okLoc) {
 				return true
 			}
 		}
-
-		outOfScope := []string{
-			"united states", "usa", "san francisco", "new york",
-			"seattle", "austin", "london", "uk", "berlin", "canada", "toronto",
-		}
-		for _, badLoc := range outOfScope {
-			if strings.Contains(loc, badLoc) {
-				return false
-			}
-		}
+		return false
 	}
 
 	return true

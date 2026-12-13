@@ -105,13 +105,13 @@ func main() {
 		}
 	}()
 
-	rateLimiter := limiter.NewTokenBucket(1, 13.0/60.0)
+	rateLimiter := limiter.NewTokenBucket(1, 11.0/60.0)
 	aiScorer := scorer.NewGeminiScorer(apiKey, "", nil, nil)
 
 	orch := pipeline.NewOrchestrator(fetchers, dedup, rateLimiter, aiScorer, bus, pipeline.Config{
 		FetchConcurrency: 5,
-		ScoreWorkers:     3,
-		MinLogScore:      6,
+		ScoreWorkers:     2,
+		MinLogScore:      7,
 		HighFitScore:     8,
 	})
 
