@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 type LinkedInQuery struct {
 	Keywords string
 	Location string
+	Pages    int // Number of 10-item pages to scan (defaults to 1)
 }
 
 type LinkedInFetcher struct {
@@ -24,6 +26,7 @@ type LinkedInFetcher struct {
 	baseURL     string
 	maxAge      time.Duration
 	client      *http.Client
+	pageDelay   time.Duration
 	detailDelay time.Duration
 }
 
@@ -51,7 +54,8 @@ func NewLinkedInFetcher(
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		maxAge:      maxAge,
 		client:      client,
-		detailDelay: 1200 * time.Millisecond,
+		pageDelay:   600 * time.Millisecond,
+		detailDelay: 1000 * time.Millisecond,
 	}
 }
 
@@ -66,37 +70,56 @@ func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	)
 
 	for _, q := range l.queries {
-		cards, err := l.searchGuest(ctx, q)
-		if err != nil {
-			lastErr = err
-			continue
+		pages := q.Pages
+		if pages < 1 {
+			pages = 1
 		}
-		anyOK = true
 
-		for _, card := range cards {
-			if _, dup := seenBatch[card.URL]; dup {
-				continue
-			}
-			seenBatch[card.URL] = struct{}{}
-
-			if (l.dedup != nil && l.dedup.Has(card.URL)) || !PassesLocalFilter(card) {
-				continue
-			}
-
-			if l.detailDelay > 0 {
+		for page := 0; page < pages; page++ {
+			if page > 0 && l.pageDelay > 0 {
 				select {
 				case <-ctx.Done():
 					return results, ctx.Err()
-				case <-time.After(l.detailDelay):
+				case <-time.After(l.pageDelay):
 				}
 			}
 
-			desc, err := l.fetchJobDescription(ctx, card.ID)
+			cards, err := l.searchGuest(ctx, q, page*10)
 			if err != nil {
-				continue
+				lastErr = err
+				break
 			}
-			card.Description = desc
-			results = append(results, card)
+			anyOK = true
+
+			if len(cards) == 0 {
+				break
+			}
+
+			for _, card := range cards {
+				if _, dup := seenBatch[card.URL]; dup {
+					continue
+				}
+				seenBatch[card.URL] = struct{}{}
+
+				if (l.dedup != nil && l.dedup.Has(card.URL)) || !PassesLocalFilter(card) {
+					continue
+				}
+
+				if l.detailDelay > 0 {
+					select {
+					case <-ctx.Done():
+						return results, ctx.Err()
+					case <-time.After(l.detailDelay):
+					}
+				}
+
+				desc, err := l.fetchJobDescription(ctx, card.ID)
+				if err != nil {
+					continue
+				}
+				card.Description = desc
+				results = append(results, card)
+			}
 		}
 	}
 
@@ -106,13 +129,13 @@ func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	return results, nil
 }
 
-func (l *LinkedInFetcher) searchGuest(ctx context.Context, q LinkedInQuery) ([]domain.RawJob, error) {
+func (l *LinkedInFetcher) searchGuest(ctx context.Context, q LinkedInQuery, start int) ([]domain.RawJob, error) {
 	params := url.Values{}
 	params.Set("keywords", q.Keywords)
 	params.Set("location", q.Location)
 	params.Set("f_TPR", fmt.Sprintf("r%d", int(l.maxAge.Seconds())))
 	params.Set("f_JT", "F")
-	params.Set("start", "0")
+	params.Set("start", strconv.Itoa(start))
 
 	endpoint := l.baseURL + "/jobs-guest/jobs/api/seeMoreJobPostings/search?" + params.Encode()
 	body, err := l.getHTML(ctx, endpoint)

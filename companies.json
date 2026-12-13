@@ -1,5 +1,6 @@
 [
   { "name": "PAR Technology", "ats": "ashby", "slug": "par%20technology" },
+  { "name": "Confluent", "ats": "ashby", "slug": "confluent" },
   { "name": "Ema", "ats": "ashby", "slug": "ema" },
   { "name": "Bolna AI", "ats": "ashby", "slug": "bolna" },
   { "name": "APEXX Global", "ats": "ashby", "slug": "apexx" },
@@ -8,20 +9,74 @@
   { "name": "Linear", "ats": "ashby", "slug": "linear" },
   { "name": "Supabase", "ats": "ashby", "slug": "supabase" },
   { "name": "Ramp", "ats": "ashby", "slug": "ramp" },
+  { "name": "Sentry", "ats": "ashby", "slug": "sentry" },
+  { "name": "Deel", "ats": "ashby", "slug": "deel" },
 
-  { "name": "Endor Labs", "ats": "greenhouse", "slug": "endorlabs" },
+  { "name": "Databricks", "ats": "greenhouse", "slug": "databricks" },
+  { "name": "MongoDB", "ats": "greenhouse", "slug": "mongodb" },
+  { "name": "Okta", "ats": "greenhouse", "slug": "okta" },
+  { "name": "Conviva", "ats": "greenhouse", "slug": "conviva" },
+  { "name": "Ensono", "ats": "greenhouse", "slug": "ensono" },
+  { "name": "Cloudflare", "ats": "greenhouse", "slug": "cloudflare" },
+  { "name": "Grafana Labs", "ats": "greenhouse", "slug": "grafanalabs" },
+  { "name": "Elastic", "ats": "greenhouse", "slug": "elastic" },
+  { "name": "GitLab", "ats": "greenhouse", "slug": "gitlab" },
+  { "name": "Twilio", "ats": "greenhouse", "slug": "twilio" },
+  { "name": "Stripe", "ats": "greenhouse", "slug": "stripe" },
+  { "name": "Rubrik", "ats": "greenhouse", "slug": "rubrik" },
   { "name": "Pure Storage", "ats": "greenhouse", "slug": "purestorage" },
   { "name": "BitGo", "ats": "greenhouse", "slug": "bitgo" },
-  { "name": "Machinify India", "ats": "greenhouse", "slug": "machinify-india" },
+  { "name": "Endor Labs", "ats": "greenhouse", "slug": "endorlabs" },
   { "name": "Coupang", "ats": "greenhouse", "slug": "coupang" },
-  { "name": "Rubrik", "ats": "greenhouse", "slug": "rubrik" },
-  { "name": "Stripe", "ats": "greenhouse", "slug": "stripe" },
-  { "name": "Databricks", "ats": "greenhouse", "slug": "databricks" },
+  { "name": "Machinify India", "ats": "greenhouse", "slug": "machinify-india" },
+  { "name": "Wise", "ats": "greenhouse", "slug": "wise" },
 
   { "name": "CRED", "ats": "lever", "slug": "cred" },
   { "name": "Meesho", "ats": "lever", "slug": "meesho" },
   { "name": "Paytm", "ats": "lever", "slug": "paytm" },
 
+  {
+    "name": "NVIDIA",
+    "ats": "workday",
+    "host": "nvidia.wd5.myworkdayjobs.com",
+    "slug": "nvidia",
+    "site": "NVIDIAExternalCareerSite"
+  },
+  {
+    "name": "Target India",
+    "ats": "workday",
+    "host": "target.wd5.myworkdayjobs.com",
+    "slug": "target",
+    "site": "targetcareers"
+  },
+  {
+    "name": "Adobe",
+    "ats": "workday",
+    "host": "adobe.wd5.myworkdayjobs.com",
+    "slug": "adobe",
+    "site": "external_experienced"
+  },
+  {
+    "name": "Mastercard",
+    "ats": "workday",
+    "host": "mastercard.wd1.myworkdayjobs.com",
+    "slug": "mastercard",
+    "site": "CorporateCareers"
+  },
+  {
+    "name": "BlackRock",
+    "ats": "workday",
+    "host": "blackrock.wd1.myworkdayjobs.com",
+    "slug": "blackrock",
+    "site": "BlackRock_Professional"
+  },
+  {
+    "name": "Dell Technologies",
+    "ats": "workday",
+    "host": "dell.wd1.myworkdayjobs.com",
+    "slug": "dell",
+    "site": "External"
+  },
   {
     "name": "Walmart Global Tech",
     "ats": "workday",

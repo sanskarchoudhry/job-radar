@@ -7,13 +7,23 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 )
 
-const maxResponseBytes = 25 << 20
+const (
+	maxResponseBytes = 25 << 20
+	browserUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+var (
+	workdayMu      sync.Mutex
+	lastWorkdayReq time.Time
+)
 
 func defaultHTTPClient(c *http.Client) *http.Client {
 	if c != nil {
@@ -305,6 +315,72 @@ func NewWorkdayFetcher(company, host, slug, site string, maxAge time.Duration, c
 
 func (f *WorkdayFetcher) Name() string { return "workday:" + f.company }
 
+func (f *WorkdayFetcher) doRequest(ctx context.Context, method, targetURL string, payload []byte) ([]byte, error) {
+	if strings.HasPrefix(f.baseURL, "https://") {
+		workdayMu.Lock()
+		if wait := 800*time.Millisecond - time.Since(lastWorkdayReq); wait > 0 {
+			time.Sleep(wait)
+		}
+		lastWorkdayReq = time.Now()
+		workdayMu.Unlock()
+	}
+
+	referer := fmt.Sprintf("%s/en-US/%s", f.baseURL, f.site)
+	var bodyReader io.Reader
+	if len(payload) > 0 {
+		bodyReader = bytes.NewReader(payload)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", browserUserAgent)
+	req.Header.Set("Origin", f.baseURL)
+	req.Header.Set("Referer", referer)
+	if len(payload) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusOK {
+		return io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	}
+
+	// Workday's Cloudflare edge often returns 429 to Go's TLS fingerprint; retry via OpenSSL curl.
+	if resp.StatusCode == http.StatusTooManyRequests && strings.HasPrefix(targetURL, "https://") {
+		args := []string{
+			"-sS", "--fail-with-body", "--max-time", "15",
+			"-X", method,
+			"-H", "Accept: application/json",
+			"-H", "User-Agent: " + browserUserAgent,
+			"-H", "Origin: " + f.baseURL,
+			"-H", "Referer: " + referer,
+		}
+		if len(payload) > 0 {
+			args = append(args, "-H", "Content-Type: application/json", "--data-binary", "@-")
+		}
+		args = append(args, targetURL)
+
+		cmd := exec.CommandContext(ctx, "curl", args...)
+		if len(payload) > 0 {
+			cmd.Stdin = bytes.NewReader(payload)
+		}
+		out, curlErr := cmd.Output()
+		if curlErr == nil {
+			return out, nil
+		}
+	}
+
+	return nil, fmt.Errorf("workday HTTP %d from %s", resp.StatusCode, targetURL)
+}
+
 func (f *WorkdayFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	searchURL := fmt.Sprintf("%s/wday/cxs/%s/%s/jobs", f.baseURL, f.slug, f.site)
 	reqBody, err := json.Marshal(map[string]any{
@@ -317,21 +393,9 @@ func (f *WorkdayFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, searchURL, bytes.NewReader(reqBody))
+	rawResp, err := f.doRequest(ctx, http.MethodPost, searchURL, reqBody)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("workday HTTP %d from %s", resp.StatusCode, searchURL)
 	}
 
 	var searchResp struct {
@@ -342,14 +406,14 @@ func (f *WorkdayFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 			PostedOn      string `json:"postedOn"`
 		} `json:"jobPostings"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&searchResp); err != nil {
+	if err := json.Unmarshal(rawResp, &searchResp); err != nil {
 		return nil, err
 	}
 
 	now := time.Now().UTC()
 	var out []domain.RawJob
 	for _, p := range searchResp.JobPostings {
-		if f.maxAge > 0 && !strings.EqualFold(strings.TrimSpace(p.PostedOn), "Posted Today") {
+		if !IsWorkdayWithinAge(p.PostedOn, f.maxAge) {
 			continue
 		}
 
@@ -367,16 +431,18 @@ func (f *WorkdayFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 		}
 
 		detailURL := fmt.Sprintf("%s/wday/cxs/%s/%s%s", f.baseURL, f.slug, f.site, p.ExternalPath)
-		var detail struct {
-			JobPostingInfo struct {
-				JobDescription string `json:"jobDescription"`
-				ExternalURL    string `json:"externalUrl"`
-			} `json:"jobPostingInfo"`
-		}
-		if err := getJSON(ctx, f.client, detailURL, &detail); err == nil {
-			raw.Description = CleanText(detail.JobPostingInfo.JobDescription, 3500)
-			if detail.JobPostingInfo.ExternalURL != "" {
-				raw.URL = detail.JobPostingInfo.ExternalURL
+		if detailBytes, err := f.doRequest(ctx, http.MethodGet, detailURL, nil); err == nil {
+			var detail struct {
+				JobPostingInfo struct {
+					JobDescription string `json:"jobDescription"`
+					ExternalURL    string `json:"externalUrl"`
+				} `json:"jobPostingInfo"`
+			}
+			if json.Unmarshal(detailBytes, &detail) == nil {
+				raw.Description = CleanText(detail.JobPostingInfo.JobDescription, 3500)
+				if detail.JobPostingInfo.ExternalURL != "" {
+					raw.URL = detail.JobPostingInfo.ExternalURL
+				}
 			}
 		}
 

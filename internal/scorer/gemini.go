@@ -87,7 +87,7 @@ Candidate Profile:
 - Core Stack: Go (Golang), PostgreSQL, Redis, GraphQL, Kafka, TypeScript, React.js, Next.js, Node.js, Docker.
 - Target Roles: Full-time mid-level Software Engineer / SDE-2 (Backend or Full-Stack).
 - Target Locations: Bengaluru, Delhi NCR (Gurugram/Noida/New Delhi), or Remote (India/Global).
-- Hard Rejections (score 1-3): Contract/freelance roles, <2 YOE internships, 7+ YOE Staff/Principal roles, pure Java/.NET/C++ roles with zero stack overlap, or non-remote roles outside India.
+- Hard Rejections (score 1-3): Contract/freelance roles, <2 YOE internships, 8+ YOE Staff/Principal/Architect roles (note: Indian "Senior Software Engineer" roles at 3-6 YOE are valid SDE-2 equivalents—do NOT reject them), pure Java/.NET/C++ roles with zero stack overlap, or non-remote roles outside India.
 - High Score (8-10): Full-time Backend or Full-Stack role (2-5 YOE) using Go, Postgres, Redis, or React/Next.js in Bengaluru, Delhi NCR, or Remote.
 
 Company: %s

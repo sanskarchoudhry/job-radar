@@ -3,6 +3,7 @@ package fetcher
 import (
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +20,31 @@ func IsWithinAge(postedAt time.Time, maxAge time.Duration) bool {
 	return time.Since(postedAt) <= maxAge
 }
 
-// PassesLocalFilter drops clearly irrelevant roles and non-India/non-remote locations
+// IsWorkdayWithinAge evaluates Workday's relative strings ("Posted Today", "Posted Yesterday", "Posted 3 Days Ago").
+func IsWorkdayWithinAge(postedOn string, maxAge time.Duration) bool {
+	if maxAge <= 0 {
+		return true
+	}
+	s := strings.ToLower(strings.TrimSpace(postedOn))
+	if s == "" || s == "posted today" {
+		return true
+	}
+	if s == "posted yesterday" {
+		return maxAge >= 24*time.Hour
+	}
+	if strings.Contains(s, "30+") {
+		return false
+	}
+	// Parse "posted N days ago"
+	for _, field := range strings.Fields(s) {
+		if days, err := strconv.Atoi(field); err == nil && days > 0 {
+			return time.Duration(days)*24*time.Hour <= maxAge
+		}
+	}
+	return false
+}
+
+// PassesLocalFilter drops irrelevant roles, excluded primary stacks, and out-of-scope locations
 // before deduplication or LLM scoring to save API quota.
 func PassesLocalFilter(j domain.RawJob) bool {
 	title := strings.ToLower(j.Title)
@@ -29,6 +54,8 @@ func PassesLocalFilter(j domain.RawJob) bool {
 		"intern", "principal", "director", "vp ", "head of", "manager",
 		"android", "ios", "flutter", "qa", "sdet", "data scientist",
 		"recruiter", "sales", "marketing", "product designer", "finance",
+		"java ", "java/", "spring boot", ".net", "c#", "php", "ruby",
+		"sap ", "mainframe", "embedded", "firmware", "angular", "wordpress",
 	}
 	for _, b := range blocked {
 		if strings.Contains(title, b) {
@@ -37,8 +64,9 @@ func PassesLocalFilter(j domain.RawJob) bool {
 	}
 
 	allowed := []string{
-		"software", "backend", "back-end", "full stack", "fullstack",
-		"sde", "golang", "go ", "platform", "systems", "distributed", "product engineer",
+		"software", "backend", "back-end", "full stack", "fullstack", "full-stack",
+		"sde", "golang", "go ", "-go", "node", "react", "typescript",
+		"platform", "systems", "distributed", "product engineer",
 	}
 	titleMatch := false
 	for _, a := range allowed {
@@ -53,8 +81,9 @@ func PassesLocalFilter(j domain.RawJob) bool {
 
 	if loc != "" {
 		inScope := []string{
-			"india", "bengaluru", "bangalore", "delhi",
-			"gurgaon", "gurugram", "noida", "remote", "anywhere",
+			"india", "bengaluru", "bangalore", "delhi", "gurgaon", "gurugram",
+			"noida", "hyderabad", "pune", "chennai", "mumbai", "kolkata",
+			"remote", "anywhere",
 		}
 		for _, okLoc := range inScope {
 			if strings.Contains(loc, okLoc) {

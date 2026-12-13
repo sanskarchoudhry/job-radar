@@ -18,6 +18,7 @@ import (
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 	"github.com/sanskarchoudhry/job-radar/internal/fetcher"
 	"github.com/sanskarchoudhry/job-radar/internal/limiter"
+	"github.com/sanskarchoudhry/job-radar/internal/notifier"
 	"github.com/sanskarchoudhry/job-radar/internal/pipeline"
 	"github.com/sanskarchoudhry/job-radar/internal/pubsub"
 	"github.com/sanskarchoudhry/job-radar/internal/scorer"
@@ -46,6 +47,8 @@ func main() {
 		log.Println("[warn] GEMINI_API_KEY not set; falling back to offline keyword scoring")
 	}
 
+	phoneNotifier := notifier.NewNtfyNotifier("", os.Getenv("NTFY_TOPIC"), nil)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -65,6 +68,7 @@ func main() {
 
 	var subWG sync.WaitGroup
 
+	// Subscriber 1: Persist qualifying roles to Excel
 	subWG.Add(1)
 	go func() {
 		defer subWG.Done()
@@ -82,12 +86,18 @@ func main() {
 		}
 	}()
 
+	// Subscriber 2: Desktop banner + instant phone push with clickable Apply Now button
 	subWG.Add(1)
 	go func() {
 		defer subWG.Done()
 		highCount := 0
-		for range highFitCh {
+		for ev := range highFitCh {
 			highCount++
+			if phoneNotifier.Enabled() {
+				if err := phoneNotifier.Notify(context.Background(), ev.Job); err != nil {
+					log.Printf("[warn] ntfy push failed: %v\n", err)
+				}
+			}
 		}
 		if highCount > 0 {
 			msg := fmt.Sprintf("%d new high-fit roles logged to jobs_tracker.xlsx", highCount)
@@ -101,7 +111,7 @@ func main() {
 	orch := pipeline.NewOrchestrator(fetchers, dedup, rateLimiter, aiScorer, bus, pipeline.Config{
 		FetchConcurrency: 5,
 		ScoreWorkers:     3,
-		MinLogScore:      7,
+		MinLogScore:      6,
 		HighFitScore:     8,
 	})
 
@@ -152,9 +162,11 @@ func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Durati
 	}
 
 	fetchers = append(fetchers, fetcher.NewLinkedInFetcher([]fetcher.LinkedInQuery{
-		{Keywords: "Golang OR Backend Software Engineer", Location: "Bengaluru"},
-		{Keywords: "Golang OR Backend Software Engineer", Location: "Delhi NCR"},
-		{Keywords: "Golang OR Backend Software Engineer", Location: "Gurugram"},
+		{Keywords: "Golang", Location: "India", Pages: 3},
+		{Keywords: "Backend Engineer", Location: "India", Pages: 3},
+		{Keywords: "Full Stack Engineer", Location: "India", Pages: 3},
+		{Keywords: "SDE 2 OR SDE II", Location: "India", Pages: 2},
+		{Keywords: "Node.js React", Location: "India", Pages: 2},
 	}, dedup, "", maxAge, nil))
 
 	return fetchers, nil

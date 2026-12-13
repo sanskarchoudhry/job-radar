@@ -171,6 +171,7 @@ func (o *Orchestrator) scoreAndPublish(ctx context.Context, jobs []domain.RawJob
 				o.dedup.Mark(job.URL)
 
 				if !eval.IsFullTime || eval.Score < o.cfg.MinLogScore {
+					fmt.Printf("[-%d/10] %s | %s (%s)\n", eval.Score, job.Company, job.Title, eval.WhyFit)
 					continue
 				}
 
