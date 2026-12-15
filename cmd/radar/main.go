@@ -111,7 +111,7 @@ func main() {
 	orch := pipeline.NewOrchestrator(fetchers, dedup, rateLimiter, aiScorer, bus, pipeline.Config{
 		FetchConcurrency: 5,
 		ScoreWorkers:     2,
-		MinLogScore:      7,
+		MinLogScore:      6,
 		HighFitScore:     8,
 	})
 

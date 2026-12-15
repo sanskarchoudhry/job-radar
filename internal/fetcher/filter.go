@@ -43,20 +43,20 @@ func IsWorkdayWithinAge(postedOn string, maxAge time.Duration) bool {
 	return false
 }
 
-// PassesLocalFilter drops over-leveled titles, excluded primary stacks, and non-India locations
+// PassesLocalFilter drops over-leveled titles, non-backend noise, and non-India locations
 // before deduplication or LLM scoring to save API quota.
 func PassesLocalFilter(j domain.RawJob) bool {
 	title := strings.ToLower(j.Title)
 	loc := strings.ToLower(strings.TrimSpace(j.Location))
 
 	blocked := []string{
-		"intern", "principal", "staff", "lead", "architect", "distinguished", "fellow",
+		"intern", "fresher", "entry level", "entry-level", "graduate", "trainee",
+		"principal", "staff", "lead", "architect", "distinguished", "fellow",
 		"director", "vp ", "head of", "manager", "mgr",
 		"software engineer 3", "software engineer iii", "swe 3", "swe-3", "sde 3", "sde-3", "sde iii",
 		"android", "ios", "flutter", "qa", "sdet", "data scientist",
 		"recruiter", "sales", "marketing", "product designer", "finance",
-		"java ", "java/", "spring boot", ".net", "c#", "php", "ruby",
-		"sap ", "mainframe", "embedded", "firmware", "angular", "wordpress",
+		"php", "ruby", "sap ", "mainframe", "embedded", "firmware", "angular", "wordpress",
 	}
 	for _, b := range blocked {
 		if strings.Contains(title, b) {
@@ -82,7 +82,7 @@ func PassesLocalFilter(j domain.RawJob) bool {
 
 	if loc != "" {
 		outOfScope := []string{
-			"united states", "usa", "u.s.", "san francisco", "new york",
+			"united states", "usa", "u.s.", " - us", "-us", "(us)", "san francisco", "new york",
 			"seattle", "austin", "lehi", "brooklyn park", "santa clara", "missouri",
 			"london", "uk", "united kingdom", "ireland", "dublin",
 			"germany", "berlin", "poland", "czech", "prague", "lisbon",

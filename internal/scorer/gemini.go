@@ -84,16 +84,17 @@ func (g *GeminiScorer) Evaluate(ctx context.Context, job domain.RawJob) (domain.
 func (g *GeminiScorer) evaluateWithModel(ctx context.Context, modelName string, job domain.RawJob) (domain.Evaluation, error) {
 	prompt := fmt.Sprintf(`Evaluate this job opening for a Software Engineer with 3 years of experience (targeting 2-5 YOE mid-level / SDE-2 roles).
 Candidate Profile:
-- Experience: 3 YOE (strictly targeting 2-5 YOE SDE-1/SDE-2/Mid-level IC roles).
-- Core Stack: Go (Golang), PostgreSQL, Redis, GraphQL, Kafka, TypeScript, React.js, Next.js, Node.js, Docker.
-- Target Roles: Full-time Software Engineer / SDE-2 (Backend or Full-Stack).
-- Target Locations: Anywhere in India (all cities and states: Bengaluru, Delhi NCR, Hyderabad, Pune, Chennai, Mumbai, Jaipur, Kolkata, etc.) or Remote (India/Global/APAC).
+- Experience: 3 YOE (strictly targeting 2-5 YOE SDE-1/SDE-2/Mid-level IC roles; Indian "Senior Software Engineer" roles at 3-5 YOE are valid).
+- Primary Stack: Go (Golang), PostgreSQL, Redis, GraphQL, Kafka, TypeScript, React.js, Next.js, Node.js, Docker.
+- Secondary Fit: Language-agnostic Backend / Distributed Systems / Platform roles (2-5 YOE) using Java, Python, C#, Kotlin, or C++ that emphasize databases, caching, queues, microservices, or API scale.
+- Target Locations: Anywhere in India (all cities and states) or Remote (India/Global/APAC).
 - Hard Rejections (score 1-3):
-  1. Roles requiring 6+ years of experience (e.g., 6-10 YOE, 7+ YOE, 8-12 YOE) or titled Staff, Lead, Tech Lead, Architect, Principal, Manager, or SWE-3/L5+ — even if the tech stack matches.
-  2. Contract/freelance roles or internships (<2 YOE).
-  3. Pure Java/Spring, .NET/C#, PHP, Ruby, or C++ roles with zero Go/TypeScript/React/Node overlap.
+  1. Roles requiring 6+ years of experience (e.g., 6-10 YOE, 7+ YOE, 8-12 YOE) or titled Staff, Lead, Tech Lead, Architect, Principal, Manager, or SWE-3/L5+.
+  2. Contract/freelance roles, internships, or fresher/0-1 YOE roles.
+  3. Pure frontend Angular/PHP/WordPress, QA/SDET, mobile-only, or non-software roles.
   4. Non-remote roles outside India, or remote roles restricted to US/UK/EU/Canada/Australia.
-- High Score (8-10): Full-time Backend or Full-Stack role (2-5 YOE) using Go, Postgres, Redis, or React/Next.js/Node.js located anywhere in India or India-eligible Remote.
+- High Score (8-10): Full-time Backend or Full-Stack role (2-5 YOE) directly using Go, PostgreSQL, Redis, or React/Next.js/TypeScript/Node.js in India or India-eligible Remote.
+- Medium Score (6-7): Full-time Backend / Distributed Systems / Platform role (2-5 YOE) in India or India-eligible Remote that is language-agnostic or uses another backend language (Java, Python, C#, Kotlin, C++) with strong backend/distributed systems work.
 
 Company: %s
 Title: %s
@@ -189,7 +190,8 @@ func offlineKeywordScore(job domain.RawJob) domain.Evaluation {
 
 	isFullTime := !strings.Contains(titleLower, "contract") &&
 		!strings.Contains(titleLower, "freelance") &&
-		!strings.Contains(titleLower, "intern")
+		!strings.Contains(titleLower, "intern") &&
+		!strings.Contains(titleLower, "fresher")
 
 	score := 4
 	var matched []string
@@ -203,7 +205,7 @@ func offlineKeywordScore(job domain.RawJob) domain.Evaluation {
 		{"PostgreSQL", []string{"postgres", "postgresql"}, 1},
 		{"Redis", []string{"redis"}, 1},
 		{"React/Next.js", []string{"react", "next.js", "nextjs", "typescript"}, 1},
-		{"Backend/SDE-2", []string{"sde-2", "sde 2", "backend", "distributed"}, 1},
+		{"Backend/SDE-2", []string{"sde-2", "sde 2", "backend", "distributed", "microservices"}, 2},
 		{"Infra/Messaging", []string{"docker", "kafka", "graphql"}, 1},
 	}
 
