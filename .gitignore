@@ -10,3 +10,4 @@ seen.json
 # Secrets & environment variables
 .env
 *.env
+google-credentials.json

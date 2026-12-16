@@ -52,6 +52,23 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var sheetsSink *sink.GoogleSheetsSink
+	if sheetID := os.Getenv("GOOGLE_SHEETS_ID"); sheetID != "" {
+		if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") == "" {
+			if _, err := os.Stat("google-credentials.json"); err == nil {
+				_ = os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "google-credentials.json")
+			}
+		}
+		var err error
+		sheetsSink, err = sink.NewGoogleSheetsSink(ctx, sheetID, os.Getenv("GOOGLE_SHEETS_TAB"))
+		if err != nil {
+			log.Printf("[warn] google sheets disabled: %v\n", err)
+		} else if err := sheetsSink.EnsureHeaders(ctx); err != nil {
+			log.Printf("[warn] google sheets disabled: %v\n", err)
+			sheetsSink = nil
+		}
+	}
+
 	dedup, err := store.NewFileDedupStore("seen.json")
 	if err != nil {
 		log.Fatalf("init dedup store: %v", err)
@@ -68,7 +85,7 @@ func main() {
 
 	var subWG sync.WaitGroup
 
-	// Subscriber 1: Persist qualifying roles to Excel
+	// Subscriber 1: Persist qualifying roles to local Excel + Google Sheets
 	subWG.Add(1)
 	go func() {
 		defer subWG.Done()
@@ -80,9 +97,19 @@ func main() {
 		if len(batch) > 0 {
 			if err := sink.AppendJobs("jobs_tracker.xlsx", batch); err != nil {
 				log.Printf("[error] write jobs_tracker.xlsx: %v\n", err)
-				return
+			} else {
+				fmt.Printf("Logged %d qualifying roles to jobs_tracker.xlsx\n", len(batch))
 			}
-			fmt.Printf("Logged %d qualifying roles to jobs_tracker.xlsx\n", len(batch))
+
+			if sheetsSink != nil {
+				syncCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				if err := sheetsSink.AppendJobs(syncCtx, batch); err != nil {
+					log.Printf("[warn] write google sheets: %v\n", err)
+				} else {
+					fmt.Printf("Synced %d qualifying roles to Google Sheets\n", len(batch))
+				}
+			}
 		}
 	}()
 
@@ -100,7 +127,7 @@ func main() {
 			}
 		}
 		if highCount > 0 {
-			msg := fmt.Sprintf("%d new high-fit roles logged to jobs_tracker.xlsx", highCount)
+			msg := fmt.Sprintf("%d new high-fit roles logged to tracker", highCount)
 			_ = exec.Command("notify-send", "Job Radar", msg).Run()
 		}
 	}()
