@@ -90,8 +90,8 @@ func TestResilientGeminiScorer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected offline keyword fallback instead of error, got: %v", err)
 		}
-		if eval.Score < 7 || !eval.IsFullTime {
-			t.Fatalf("expected offline scorer to score strong Go/Postgres/Redis match >= 7, got %+v", eval)
+		if eval.Score < 1 || eval.Score > 5 || !eval.IsFullTime {
+			t.Fatalf("expected offline scorer to cap fallback score at 5, got %+v", eval)
 		}
 	})
 }

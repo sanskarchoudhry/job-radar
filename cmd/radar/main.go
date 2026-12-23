@@ -134,6 +134,18 @@ func main() {
 
 	rateLimiter := limiter.NewTokenBucket(1, 11.0/60.0)
 	aiScorer := scorer.NewGeminiScorer(apiKey, "", nil, nil)
+	resumePath := os.Getenv("RESUME_PATH")
+	if resumePath == "" {
+		resumePath = "resume.txt"
+	}
+	if data, err := os.ReadFile(resumePath); err == nil {
+		aiScorer.SetResume(string(data))
+		fmt.Printf("Loaded resume context from %s (%d bytes)\n", resumePath, len(data))
+	} else if !os.IsNotExist(err) {
+		log.Printf("[warn] read resume %s: %v\n", resumePath, err)
+	} else {
+		log.Printf("[warn] %s not found; using built-in profile summary\n", resumePath)
+	}
 
 	orch := pipeline.NewOrchestrator(fetchers, dedup, rateLimiter, aiScorer, bus, pipeline.Config{
 		FetchConcurrency: 5,

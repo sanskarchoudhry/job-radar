@@ -6,12 +6,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
+)
+
+var (
+	offlineGoCaseRe = regexp.MustCompile(`(?i:\bgolang\b)|\bGo\b`)
+	offlineGoRoleRe = regexp.MustCompile(`(?i)\bgo\s+(?:developer|engineer|backend|services?|microservices?|apis?|lang)\b`)
+	offlineWordRe   = map[string]*regexp.Regexp{
+		"PostgreSQL":      regexp.MustCompile(`(?i)\bpostgres(?:ql)?\b`),
+		"Redis":           regexp.MustCompile(`(?i)\bredis\b`),
+		"React/Next.js":   regexp.MustCompile(`(?i)\b(?:react(?:\.js)?|next(?:\.js|js)?|typescript)\b`),
+		"Backend/SDE-2":   regexp.MustCompile(`(?i)\b(?:sde[- ]?2|sde[- ]?ii|backend|back-end|distributed|microservices)\b`),
+		"Infra/Messaging": regexp.MustCompile(`(?i)\b(?:docker|kafka|graphql)\b`),
+	}
 )
 
 type TokenUsage struct {
@@ -25,6 +39,7 @@ type GeminiScorer struct {
 	apiKey       string
 	baseURL      string
 	models       []string
+	resume       string
 	client       *http.Client
 	apiCalls     atomic.Int64
 	inputTokens  atomic.Int64
@@ -39,7 +54,7 @@ func NewGeminiScorer(apiKey, baseURL string, models []string, client *http.Clien
 		baseURL = "https://generativelanguage.googleapis.com"
 	}
 	if len(models) == 0 {
-		models = []string{"gemini-2.5-flash", "gemini-2.5-flash-lite"}
+		models = []string{"gemini-2.5-flash", "gemini-3.5-flash-lite"}
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 25 * time.Second}
@@ -50,6 +65,12 @@ func NewGeminiScorer(apiKey, baseURL string, models []string, client *http.Clien
 		models:  models,
 		client:  client,
 	}
+}
+
+// SetResume configures the candidate resume sent to Gemini.
+// Call during startup before concurrent Evaluate calls.
+func (g *GeminiScorer) SetResume(resume string) {
+	g.resume = strings.TrimSpace(resume)
 }
 
 func (g *GeminiScorer) Usage() TokenUsage {
@@ -75,6 +96,7 @@ func (g *GeminiScorer) Evaluate(ctx context.Context, job domain.RawJob) (domain.
 			if err == nil {
 				return eval, nil
 			}
+			log.Printf("[warn] scorer model %s failed for %q: %v\n", modelName, job.Title, err)
 		}
 	}
 
@@ -82,25 +104,42 @@ func (g *GeminiScorer) Evaluate(ctx context.Context, job domain.RawJob) (domain.
 }
 
 func (g *GeminiScorer) evaluateWithModel(ctx context.Context, modelName string, job domain.RawJob) (domain.Evaluation, error) {
-	prompt := fmt.Sprintf(`Evaluate this job opening for a Software Engineer with 3 years of experience (targeting 2-5 YOE mid-level / SDE-2 roles).
-Candidate Profile:
-- Experience: 3 YOE (strictly targeting 2-5 YOE SDE-1/SDE-2/Mid-level IC roles; Indian "Senior Software Engineer" roles at 3-5 YOE are valid).
-- Primary Stack: Go (Golang), PostgreSQL, Redis, GraphQL, Kafka, TypeScript, React.js, Next.js, Node.js, Docker.
-- Secondary Fit: Language-agnostic Backend / Distributed Systems / Platform roles (2-5 YOE) using Java, Python, C#, Kotlin, or C++ that emphasize databases, caching, queues, microservices, or API scale.
-- Target Locations: Anywhere in India (all cities and states) or Remote (India/Global/APAC).
+	candidateBlock := g.resume
+	if candidateBlock == "" {
+		candidateBlock = "Software Engineer (~3 YOE). Production stack: Go (Golang), PostgreSQL, SQL, Redis, GraphQL, TypeScript, JavaScript, React.js, Next.js, Node.js. Full-time IC roles in India or Remote (India/Global/APAC). No professional production experience in Kubernetes, .NET/C#, or FastAPI."
+	}
+
+	prompt := fmt.Sprintf(`Compare the job description below directly against the candidate resume and score how realistically the candidate fits this role.
+
+<CANDIDATE_RESUME>
+%s
+</CANDIDATE_RESUME>
+
+Extract facts accurately from the DESCRIPTION before scoring:
+- min_yoe: lowest required years of experience explicitly stated in the description (-1 if not stated, e.g., 4-5+ -> 4; 9-12 -> 9; 5+ -> 5).
+- max_yoe: upper end of required YOE range explicitly stated (-1 if not stated, e.g., 9-12 -> 12; 5+ -> -1).
+- primary_languages: mandatory programming language(s) required by the description (exclude "nice to have" tools). Leave empty if the description omits languages.
+- is_backend_or_distributed: true if the role centers on backend APIs, databases, caching, queues, or distributed systems.
+- is_people_manager: true ONLY if the description asks for people management, hiring, performance reviews, or org/exec leadership (VP/Director/EM).
+
+Scoring Rules (DESCRIPTION + RESUME first; do NOT reject on titles alone):
+- Do NOT reject or penalize a role solely because its title says "Senior", "Sr", "SDE II", "SDE-2", "Software Engineer 2", "L5", or "Lead". Titles vary heavily across companies—evaluate the actual YOE, mandatory stack, and day-to-day scope in the description against the resume.
+- Treat the Target Role & Experience Notes carefully: do NOT inflate scores for roles demanding deep production experience in tools listed only as learning/side-project or non-production exposure.
+- If the description is short/truncated and omits YOE or language, do NOT assume higher YOE; set min_yoe=-1, max_yoe=-1, and score fairly on visible role/location/company fit (typically 6-8).
 - Hard Rejections (score 1-3):
-  1. Roles requiring 6+ years of experience (e.g., 6-10 YOE, 7+ YOE, 8-12 YOE) or titled Staff, Lead, Tech Lead, Architect, Principal, Manager, or SWE-3/L5+.
-  2. Contract/freelance roles, internships, or fresher/0-1 YOE roles.
-  3. Pure frontend Angular/PHP/WordPress, QA/SDET, mobile-only, or non-software roles.
-  4. Non-remote roles outside India, or remote roles restricted to US/UK/EU/Canada/Australia.
-- High Score (8-10): Full-time Backend or Full-Stack role (2-5 YOE) directly using Go, PostgreSQL, Redis, or React/Next.js/TypeScript/Node.js in India or India-eligible Remote.
-- Medium Score (6-7): Full-time Backend / Distributed Systems / Platform role (2-5 YOE) in India or India-eligible Remote that is language-agnostic or uses another backend language (Java, Python, C#, Kotlin, C++) with strong backend/distributed systems work.
+  1. Description requires 5+ min YOE or 9+ upper range, OR is clearly people-management/exec scope.
+  2. Contract/freelance, internship, or fresher/0-1 YOE role.
+  3. Non-remote role outside India, or remote restricted to US/UK/EU/Canada/Australia.
+  4. Pure QA/SDET, mobile-only, Angular/PHP/WordPress, or embedded/non-web role with little overlap with the resume.
+- Score 4-5: Description requires 4+ min YOE (e.g., 4-5+, 4-6), OR demands mandatory deep mastery of technologies absent from the candidate's production experience (e.g., K8s/DevOps-only, .NET/C#, FastAPI) with weak transferable overlap.
+- Score 6-7: Full-time IC role (min_yoe <= 3 or unstated) with transferable backend/full-stack systems work (even in Java/Python/C#/Kotlin), or truncated SDE-2/SWE-2 snippets without visible language.
+- Score 8-10: Strong direct match to the candidate's production resume stack (Go, PostgreSQL, Redis, GraphQL, TypeScript, React, Next.js, Node.js) with min_yoe <= 3 (or unstated) and matching India/Remote scope.
 
 Company: %s
 Title: %s
 Listed Location: %s
 Description:
-%s`, job.Company, job.Title, job.Location, job.Description)
+%s`, candidateBlock, job.Company, job.Title, job.Location, job.Description)
 
 	reqBody := map[string]any{
 		"contents": []map[string]any{
@@ -112,14 +151,23 @@ Description:
 			"responseSchema": map[string]any{
 				"type": "OBJECT",
 				"properties": map[string]any{
-					"score":        map[string]any{"type": "INTEGER"},
-					"is_full_time": map[string]any{"type": "BOOLEAN"},
-					"location":     map[string]any{"type": "STRING"},
-					"work_mode":    map[string]any{"type": "STRING"},
-					"key_stack":    map[string]any{"type": "ARRAY", "items": map[string]any{"type": "STRING"}},
-					"why_fit":      map[string]any{"type": "STRING"},
+					"min_yoe":                   map[string]any{"type": "INTEGER"},
+					"max_yoe":                   map[string]any{"type": "INTEGER"},
+					"primary_languages":         map[string]any{"type": "ARRAY", "items": map[string]any{"type": "STRING"}},
+					"is_backend_or_distributed": map[string]any{"type": "BOOLEAN"},
+					"is_people_manager":         map[string]any{"type": "BOOLEAN"},
+					"is_full_time":              map[string]any{"type": "BOOLEAN"},
+					"location":                  map[string]any{"type": "STRING"},
+					"work_mode":                 map[string]any{"type": "STRING"},
+					"key_stack":                 map[string]any{"type": "ARRAY", "items": map[string]any{"type": "STRING"}},
+					"why_fit":                   map[string]any{"type": "STRING"},
+					"score":                     map[string]any{"type": "INTEGER"},
 				},
-				"required": []string{"score", "is_full_time", "location", "work_mode", "key_stack", "why_fit"},
+				"required": []string{
+					"min_yoe", "max_yoe", "primary_languages", "is_backend_or_distributed",
+					"is_people_manager", "is_full_time", "location", "work_mode",
+					"key_stack", "why_fit", "score",
+				},
 			},
 		},
 	}
@@ -177,50 +225,46 @@ Description:
 	g.outputTokens.Add(apiResp.UsageMetadata.CandidatesTokenCount)
 	g.totalTokens.Add(apiResp.UsageMetadata.TotalTokenCount)
 
-	var eval domain.Evaluation
-	if err := json.Unmarshal([]byte(apiResp.Candidates[0].Content.Parts[0].Text), &eval); err != nil {
+	var extracted extractedEval
+	if err := json.Unmarshal([]byte(apiResp.Candidates[0].Content.Parts[0].Text), &extracted); err != nil {
 		return domain.Evaluation{}, err
 	}
-	return eval, nil
+	return applyScorePolicy(job, extracted), nil
 }
 
 func offlineKeywordScore(job domain.RawJob) domain.Evaluation {
 	titleLower := strings.ToLower(job.Title)
-	corpus := strings.ToLower(job.Title + " " + job.Description)
+	corpus := job.Title + " " + job.Description
 
 	isFullTime := !strings.Contains(titleLower, "contract") &&
 		!strings.Contains(titleLower, "freelance") &&
 		!strings.Contains(titleLower, "intern") &&
 		!strings.Contains(titleLower, "fresher")
 
-	score := 4
+	score := 2
 	var matched []string
 
-	keywords := []struct {
-		label  string
-		terms  []string
-		weight int
-	}{
-		{"Go", []string{"golang", "go ", "go,", "go/"}, 2},
-		{"PostgreSQL", []string{"postgres", "postgresql"}, 1},
-		{"Redis", []string{"redis"}, 1},
-		{"React/Next.js", []string{"react", "next.js", "nextjs", "typescript"}, 1},
-		{"Backend/SDE-2", []string{"sde-2", "sde 2", "backend", "distributed", "microservices"}, 2},
-		{"Infra/Messaging", []string{"docker", "kafka", "graphql"}, 1},
+	if offlineGoCaseRe.MatchString(corpus) || offlineGoRoleRe.MatchString(corpus) {
+		score += 2
+		matched = append(matched, "Go")
 	}
-
-	for _, kw := range keywords {
-		for _, term := range kw.terms {
-			if strings.Contains(corpus, term) {
-				score += kw.weight
-				matched = append(matched, kw.label)
-				break
-			}
+	for label, re := range offlineWordRe {
+		if re.MatchString(corpus) {
+			score++
+			matched = append(matched, label)
 		}
 	}
 
-	if score > 8 {
-		score = 8
+	// Cap unvetted offline fallbacks below MinLogScore (6) and HighFit (8).
+	if score > 5 {
+		score = 5
+	}
+
+	minYOE, maxYOE := extractYOEFromText(corpus)
+	if minYOE >= 5 || maxYOE >= 9 {
+		score = 2
+	} else if titleHasNonCoreLang(job.Title) && !hasCoreLanguage(matched) && score > 4 {
+		score = 4
 	}
 
 	workMode := "Onsite/Hybrid"
@@ -229,11 +273,11 @@ func offlineKeywordScore(job domain.RawJob) domain.Evaluation {
 	}
 
 	return domain.Evaluation{
-		Score:      score,
+		Score:      clampScore(score),
 		IsFullTime: isFullTime,
 		Location:   job.Location,
 		WorkMode:   workMode,
 		KeyStack:   matched,
-		WhyFit:     "Offline keyword match (Gemini API unavailable)",
+		WhyFit:     "Offline fallback (Gemini API unavailable; capped below HighFit)",
 	}
 }
