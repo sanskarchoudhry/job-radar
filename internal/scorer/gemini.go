@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -54,7 +55,7 @@ func NewGeminiScorer(apiKey, baseURL string, models []string, client *http.Clien
 		baseURL = "https://generativelanguage.googleapis.com"
 	}
 	if len(models) == 0 {
-		models = []string{"gemini-2.5-flash", "gemini-3.5-flash-lite"}
+		models = []string{"gemini-3.5-flash-lite"}
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 25 * time.Second}
@@ -89,14 +90,28 @@ func (g *GeminiScorer) Evaluate(ctx context.Context, job domain.RawJob) (domain.
 
 	if g.apiKey != "" {
 		for _, modelName := range g.models {
-			if ctx.Err() != nil {
-				return domain.Evaluation{}, ctx.Err()
+			for attempt := 0; attempt < 3; attempt++ {
+				if ctx.Err() != nil {
+					return domain.Evaluation{}, ctx.Err()
+				}
+				eval, err := g.evaluateWithModel(ctx, modelName, job)
+				if err == nil {
+					return eval, nil
+				}
+				log.Printf("[warn] scorer model %s failed for %q (attempt %d/3): %v\n", modelName, job.Title, attempt+1, err)
+
+				var statusErr *httpStatusError
+				if !errors.As(err, &statusErr) || statusErr.status != http.StatusServiceUnavailable || attempt == 2 {
+					break
+				}
+				timer := time.NewTimer(time.Duration(attempt+1) * 2 * time.Second)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return domain.Evaluation{}, ctx.Err()
+				case <-timer.C:
+				}
 			}
-			eval, err := g.evaluateWithModel(ctx, modelName, job)
-			if err == nil {
-				return eval, nil
-			}
-			log.Printf("[warn] scorer model %s failed for %q: %v\n", modelName, job.Title, err)
 		}
 	}
 
@@ -196,7 +211,11 @@ Description:
 		return domain.Evaluation{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return domain.Evaluation{}, fmt.Errorf("model %s HTTP %d: %s", modelName, resp.StatusCode, string(body))
+		return domain.Evaluation{}, &httpStatusError{
+			model:  modelName,
+			status: resp.StatusCode,
+			body:   string(body),
+		}
 	}
 
 	var apiResp struct {
@@ -280,4 +299,14 @@ func offlineKeywordScore(job domain.RawJob) domain.Evaluation {
 		KeyStack:   matched,
 		WhyFit:     "Offline fallback (Gemini API unavailable; capped below HighFit)",
 	}
+}
+
+type httpStatusError struct {
+	model  string
+	status int
+	body   string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("model %s HTTP %d: %s", e.model, e.status, e.body)
 }
