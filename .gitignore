@@ -2,7 +2,6 @@
 /job-radar
 
 # Local state & generated tracker
-seen.json
 *.tmp
 *.xlsx
 *.log
@@ -12,3 +11,4 @@ seen.json
 *.env
 google-credentials.json
 resume.txt
+.~lock.*#
