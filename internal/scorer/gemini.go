@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"fmt"
 	"io"
 	"log"
@@ -101,7 +102,10 @@ func (g *GeminiScorer) Evaluate(ctx context.Context, job domain.RawJob) (domain.
 				log.Printf("[warn] scorer model %s failed for %q (attempt %d/3): %v\n", modelName, job.Title, attempt+1, err)
 
 				var statusErr *httpStatusError
-				if !errors.As(err, &statusErr) || statusErr.status != http.StatusServiceUnavailable || attempt == 2 {
+				var netErr net.Error
+				retryable503 := errors.As(err, &statusErr) && statusErr.status == http.StatusServiceUnavailable
+				retryableTimeout := (errors.As(err, &netErr) && netErr.Timeout()) || errors.Is(err, context.DeadlineExceeded)
+				if (!retryable503 && !retryableTimeout) || ctx.Err() != nil || attempt == 2 {
 					break
 				}
 				timer := time.NewTimer(time.Duration(attempt+1) * 2 * time.Second)
