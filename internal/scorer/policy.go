@@ -39,12 +39,12 @@ var (
 	tokenSplitRe   = regexp.MustCompile(`[\s,/()&]+`)
 
 	// All regexes expose group 1 = low, and optional group 2 = high.
-	yoeExplicitRe = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:(?:-|–|—|to)\s*(\d{1,2}))?\s*\+?\s*(?:yoe\b|y\.o\.e\.?)`)
-	yoePrefixRe   = regexp.MustCompile(`(?i)\b(?:experience|exp\.?|looking\s+for|requiring|requires?|required|minimum|min\.?|at\s+least|must\s+have|seeking|overall|total|relevant)\s*(?:[:\-–]|of|is|with|around)?\s*(\d{1,2})\s*(?:(?:-|–|—|to)\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?)\b`)
-	yoeRangeRe    = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:-|–|—|to)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b`)
-	yoeSuffixRe   = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:(?:-|–|—|to)\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:an?\s+)?(?:[\w-]+\s+){0,5}(?:experienced?|exp\.?)\b`)
-	yoePlusRe     = regexp.MustCompile(`(?i)\b(\d{1,2})\s*\+\s*(?:years?|yrs?)(?:['’]s?)?\s+(?:of|in|with|building|developing|designing|architecting|leading|working|coding|hands[- ]on|software|backend|full[- ]?stack|engineering|professional|industry|relevant|total|overall|proven|deep|strong|commercial|production|experience|exp\.?)\b`)
-	yoeParenRe    = regexp.MustCompile(`(?i)\(\s*(\d{1,2})\s*(?:(?:-|–|—|to)\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?)\s*\)`)
+	yoeExplicitRe = regexp.MustCompile(`(?i)\b(\d{1,2})(?:\.\d+)?\s*(?:(?:-|–|—|to)\s*(\d{1,2})(?:\.\d+)?)?\s*\+?\s*(?:yoe\b|y\.o\.e\.?)`)
+	yoePrefixRe   = regexp.MustCompile(`(?i)\b(?:experience|exp\.?|looking\s+for|requiring|requires?|required|minimum|min\.?|at\s+least|must\s+have|seeking|overall|total|relevant)\s*(?:[:\-–]|of|is|with|around)?\s*(\d{1,2})(?:\.\d+)?\s*(?:(?:-|–|—|to)\s*(\d{1,2})(?:\.\d+)?)?\s*\+?\s*(?:years?|yrs?)\b`)
+	yoeRangeRe    = regexp.MustCompile(`(?i)\b(\d{1,2})(?:\.\d+)?\s*(?:-|–|—|to)\s*(\d{1,2})(?:\.\d+)?\s*\+?\s*(?:years?|yrs?)\b`)
+	yoeSuffixRe   = regexp.MustCompile(`(?i)\b(\d{1,2})(?:\.\d+)?\s*(?:(?:-|–|—|to)\s*(\d{1,2})(?:\.\d+)?)?\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:an?\s+)?(?:[\w-]+\s+){0,5}(?:experienced?|exp\.?)\b`)
+	yoePlusRe     = regexp.MustCompile(`(?i)\b(\d{1,2})(?:\.\d+)?\s*\+\s*(?:years?|yrs?)(?:['’]s?)?\s+(?:of|in|with|building|developing|designing|architecting|leading|working|coding|hands[- ]on|software|backend|full[- ]?stack|engineering|professional|industry|relevant|total|overall|proven|deep|strong|commercial|production|experience|exp\.?)\b`)
+	yoeParenRe    = regexp.MustCompile(`(?i)\(\s*(\d{1,2})(?:\.\d+)?\s*(?:(?:-|–|—|to)\s*(\d{1,2})(?:\.\d+)?)?\s*\+?\s*(?:years?|yrs?)\s*\)`)
 
 	boilerplatePrefixRe  = regexp.MustCompile(`(?i)(?:\b(?:founded|established|celebrating)\s*|\bfor\s+(?:over|nearly)\s*|\b(?:in\s+business|serving\s+[\w\s]{0,20})\s+for\s*)$`)
 	boilerplateSuffixRe  = regexp.MustCompile(`(?i)\b(?:years?|yrs?)\s+(?:ago\b|in\s+business\b|of\s+(?:history|innovation|excellence|combined|collective)\b)`)
@@ -143,6 +143,10 @@ func extractYOEFromText(text string) (minYOE, maxYOE int) {
 	}
 	for _, re := range patterns {
 		for _, idx := range re.FindAllStringSubmatchIndex(text, -1) {
+			// Never slice the fractional digit off a decimal (e.g. "2.5" -> "5").
+			if idx[2] >= 2 && text[idx[2]-1] == '.' && text[idx[2]-2] >= '0' && text[idx[2]-2] <= '9' {
+				continue
+			}
 			prefixStart := idx[0] - 32
 			if prefixStart < 0 {
 				prefixStart = 0

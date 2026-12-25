@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -86,6 +87,7 @@ func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 
 			cards, err := l.searchGuest(ctx, q, page*10)
 			if err != nil {
+				log.Printf("[warn] linkedin search failed keywords=%q location=%q start=%d: %v\n", q.Keywords, q.Location, page*10, err)
 				lastErr = err
 				break
 			}
@@ -115,6 +117,7 @@ func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 
 				desc, err := l.fetchJobDescription(ctx, card.ID)
 				if err != nil {
+					log.Printf("[warn] linkedin detail failed id=%s title=%q: %v\n", card.ID, card.Title, err)
 					continue
 				}
 				card.Description = desc
@@ -135,6 +138,7 @@ func (l *LinkedInFetcher) searchGuest(ctx context.Context, q LinkedInQuery, star
 	params.Set("location", q.Location)
 	params.Set("f_TPR", fmt.Sprintf("r%d", int(l.maxAge.Seconds())))
 	params.Set("f_JT", "F")
+	params.Set("sortBy", "DD")
 	params.Set("start", strconv.Itoa(start))
 
 	endpoint := l.baseURL + "/jobs-guest/jobs/api/seeMoreJobPostings/search?" + params.Encode()
@@ -151,7 +155,7 @@ func (l *LinkedInFetcher) fetchJobDescription(ctx context.Context, jobID string)
 	if err != nil {
 		return "", err
 	}
-	return CleanText(body, 3500), nil
+	return extractLinkedInDescription(body, 8000), nil
 }
 
 func (l *LinkedInFetcher) getHTML(ctx context.Context, targetURL string) (string, error) {
@@ -270,4 +274,50 @@ func textContent(n *html.Node) string {
 	}
 	walk(n)
 	return b.String()
+}
+
+func extractLinkedInDescription(rawHTML string, maxLen int) string {
+	doc, err := html.Parse(strings.NewReader(rawHTML))
+	if err != nil {
+		return CleanText(rawHTML, maxLen)
+	}
+	var findClass func(*html.Node, string) *html.Node
+	findClass = func(n *html.Node, cls string) *html.Node {
+		if n.Type == html.ElementNode && hasClass(n, cls) {
+			return n
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if hit := findClass(c, cls); hit != nil {
+				return hit
+			}
+		}
+		return nil
+	}
+	target := findClass(doc, "show-more-less-html__markup")
+	if target == nil {
+		target = findClass(doc, "description__text")
+	}
+	if target == nil {
+		return CleanText(rawHTML, maxLen)
+	}
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(curr *html.Node) {
+		if curr.Type == html.ElementNode && (curr.Data == "script" || curr.Data == "style") {
+			return
+		}
+		if curr.Type == html.TextNode {
+			b.WriteString(curr.Data)
+			b.WriteByte(' ')
+		}
+		for c := curr.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(target)
+	collapsed := strings.Join(strings.Fields(b.String()), " ")
+	if maxLen > 0 && len(collapsed) > maxLen {
+		return collapsed[:maxLen]
+	}
+	return collapsed
 }

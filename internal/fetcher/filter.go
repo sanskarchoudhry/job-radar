@@ -10,7 +10,11 @@ import (
 	"github.com/sanskarchoudhry/job-radar/internal/domain"
 )
 
-var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
+var (
+	htmlTagRe     = regexp.MustCompile(`<[^>]*>`)
+	blockedWordRe = regexp.MustCompile(`(?i)\b(?:intern|internship|staff|lead|ios|qa)\b`)
+	allowedWordRe = regexp.MustCompile(`(?i)\b(?:swe|mts)\b`)
+)
 
 // IsWithinAge returns true if maxAge <= 0, if postedAt is unknown, or if postedAt is within maxAge.
 func IsWithinAge(postedAt time.Time, maxAge time.Duration) bool {
@@ -49,12 +53,15 @@ func PassesLocalFilter(j domain.RawJob) bool {
 	title := strings.ToLower(j.Title)
 	loc := strings.ToLower(strings.TrimSpace(j.Location))
 
+	if blockedWordRe.MatchString(title) {
+		return false
+	}
 	blocked := []string{
-		"intern", "fresher", "entry level", "entry-level", "graduate", "trainee",
-		"principal", "staff", "lead", "architect", "distinguished", "fellow",
+		"fresher", "entry level", "entry-level", "graduate", "trainee",
+		"principal", "architect", "distinguished", "fellow",
 		"director", "vp ", "head of", "manager", "mgr",
 		"software engineer 3", "software engineer iii", "swe 3", "swe-3", "sde 3", "sde-3", "sde iii",
-		"android", "ios", "flutter", "qa", "sdet", "data scientist",
+		"android", "flutter", "sdet", "data scientist",
 		"recruiter", "sales", "marketing", "product designer", "finance",
 		"php", "ruby", "sap ", "mainframe", "embedded", "firmware", "angular", "wordpress",
 	}
@@ -68,8 +75,9 @@ func PassesLocalFilter(j domain.RawJob) bool {
 		"software", "backend", "back-end", "full stack", "fullstack", "full-stack",
 		"sde", "golang", "go ", "-go", "node", "react", "typescript",
 		"platform", "systems", "distributed", "product engineer",
+		"member of technical staff", "application engineer",
 	}
-	titleMatch := false
+	titleMatch := allowedWordRe.MatchString(title)
 	for _, a := range allowed {
 		if strings.Contains(title, a) {
 			titleMatch = true
