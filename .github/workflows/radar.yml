@@ -1,8 +1,6 @@
 name: Job Radar Hourly Scan
 
 on:
-  schedule:
-    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -38,7 +36,7 @@ jobs:
           RESUME_TXT: ${{ secrets.RESUME_TXT }}
 
       - name: Run job-radar
-        run: go run ./cmd/radar -since 2h
+        run: go run ./cmd/radar -since 4h
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
