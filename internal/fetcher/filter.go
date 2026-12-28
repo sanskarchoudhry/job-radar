@@ -14,7 +14,36 @@ var (
 	htmlTagRe     = regexp.MustCompile(`<[^>]*>`)
 	blockedWordRe = regexp.MustCompile(`(?i)\b(?:intern|internship|staff|lead|ios|qa)\b`)
 	allowedWordRe = regexp.MustCompile(`(?i)\b(?:swe|mts)\b`)
+	nonAlnumRe    = regexp.MustCompile(`[^a-z0-9]+`)
 )
+
+var blockedOpenings = []struct {
+	company       string
+	titleContains string
+}{
+	{company: "cs for all"},
+	{company: "nutrola"},
+}
+
+func normalizeFilterText(s string) string {
+	return strings.TrimSpace(nonAlnumRe.ReplaceAllString(strings.ToLower(s), " "))
+}
+
+func isBlockedOpening(company, title string) bool {
+	compNorm := " " + normalizeFilterText(company) + " "
+	titleNorm := normalizeFilterText(title)
+	for _, rule := range blockedOpenings {
+		c := normalizeFilterText(rule.company)
+		if c == "" || !strings.Contains(compNorm, " "+c+" ") {
+			continue
+		}
+		t := normalizeFilterText(rule.titleContains)
+		if t == "" || strings.Contains(titleNorm, t) {
+			return true
+		}
+	}
+	return false
+}
 
 // IsWithinAge returns true if maxAge <= 0, if postedAt is unknown, or if postedAt is within maxAge.
 func IsWithinAge(postedAt time.Time, maxAge time.Duration) bool {
@@ -50,6 +79,9 @@ func IsWorkdayWithinAge(postedOn string, maxAge time.Duration) bool {
 // PassesLocalFilter drops over-leveled titles, non-backend noise, and non-India locations
 // before deduplication or LLM scoring to save API quota.
 func PassesLocalFilter(j domain.RawJob) bool {
+	if isBlockedOpening(j.Company, j.Title) {
+		return false
+	}
 	title := strings.ToLower(j.Title)
 	loc := strings.ToLower(strings.TrimSpace(j.Location))
 

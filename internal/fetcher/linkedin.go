@@ -70,6 +70,7 @@ func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 		anyOK     bool
 	)
 
+	queryLoop:
 	for _, q := range l.queries {
 		pages := q.Pages
 		if pages < 1 {
@@ -89,6 +90,9 @@ func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 			if err != nil {
 				log.Printf("[warn] linkedin search failed keywords=%q location=%q start=%d: %v\n", q.Keywords, q.Location, page*10, err)
 				lastErr = err
+				if strings.Contains(err.Error(), "HTTP 429") || strings.Contains(err.Error(), "HTTP 999") {
+					break queryLoop
+				}
 				break
 			}
 			anyOK = true
@@ -118,6 +122,10 @@ func (l *LinkedInFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 				desc, err := l.fetchJobDescription(ctx, card.ID)
 				if err != nil {
 					log.Printf("[warn] linkedin detail failed id=%s title=%q: %v\n", card.ID, card.Title, err)
+					lastErr = err
+					if strings.Contains(err.Error(), "HTTP 429") || strings.Contains(err.Error(), "HTTP 999") {
+						break queryLoop
+					}
 					continue
 				}
 				card.Description = desc
