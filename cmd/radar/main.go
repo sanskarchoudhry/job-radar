@@ -222,13 +222,26 @@ func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Durati
 	}
 	fetchers = append(fetchers, fetcher.NewAmazonFetcher([]string{"software-development"}, dedup, boardMaxAge, nil))
 
-	fetchers = append(fetchers, fetcher.NewLinkedInFetcher([]fetcher.LinkedInQuery{
-		{Keywords: "Golang", Location: "India", Pages: 1},
+	allLinkedInQueries := []fetcher.LinkedInQuery{
+		{Keywords: "Software Engineer", Location: "India", Pages: 1},
 		{Keywords: "Backend Engineer", Location: "India", Pages: 1},
-		{Keywords: "Full Stack Engineer", Location: "India", Pages: 1},
+		{Keywords: "Full Stack", Location: "India", Pages: 1},
+		{Keywords: "Fullstack", Location: "India", Pages: 1},
+		{Keywords: "Golang", Location: "India", Pages: 1},
 		{Keywords: "SDE 2 OR SDE II", Location: "India", Pages: 1},
 		{Keywords: "Node.js React", Location: "India", Pages: 1},
-	}, dedup, "", maxAge, nil))
+		{Keywords: "Software Developer", Location: "India", Pages: 1},
+	}
+	// Rotate 2 disjoint queries per 30-min slot so all 8 run every 2h (inside -since 4h).
+	// Adding 600s centers :01/:31 cron triggers inside each 30-min bucket against drift.
+	slot := int(((time.Now().UTC().Unix() + 600) / 1800) % int64(len(allLinkedInQueries)/2))
+	startIdx := slot * 2
+	selectedQueries := []fetcher.LinkedInQuery{
+		allLinkedInQueries[startIdx],
+		allLinkedInQueries[(startIdx+1)%len(allLinkedInQueries)],
+	}
+	fmt.Printf("LinkedIn queries (slot %d): %q, %q\n", slot, selectedQueries[0].Keywords, selectedQueries[1].Keywords)
+	fetchers = append(fetchers, fetcher.NewLinkedInFetcher(selectedQueries, dedup, "", maxAge, nil))
 
 	return fetchers, nil
 }
