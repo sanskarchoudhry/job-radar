@@ -187,6 +187,9 @@ func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Durati
 	}
 
 	var fetchers []domain.JobFetcher
+	var ripplingBoards []fetcher.RipplingBoard
+	var workableBoards []fetcher.WorkableBoard
+
 	for _, t := range targets {
 		switch strings.ToLower(t.ATS) {
 		case "greenhouse":
@@ -197,15 +200,34 @@ func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Durati
 			fetchers = append(fetchers, fetcher.NewAshbyFetcher(t.Name, t.Slug, "", maxAge, nil))
 		case "workday":
 			fetchers = append(fetchers, fetcher.NewWorkdayFetcher(t.Name, t.Host, t.Slug, t.Site, maxAge, nil))
+		case "rippling":
+			ripplingBoards = append(ripplingBoards, fetcher.RipplingBoard{Company: t.Name, Slug: t.Slug})
+		case "workable":
+			workableBoards = append(workableBoards, fetcher.WorkableBoard{Company: t.Name, Slug: t.Slug})
 		}
 	}
 
+	// Date-only boards (Amazon, Workable, Rippling) parse dates at 00:00 UTC;
+	// keep a 36h floor for positive -since windows and rely on seen.json for dedup.
+	boardMaxAge := maxAge
+	if boardMaxAge > 0 && boardMaxAge < 36*time.Hour {
+		boardMaxAge = 36 * time.Hour
+	}
+
+	if len(ripplingBoards) > 0 {
+		fetchers = append(fetchers, fetcher.NewRipplingFetcher(ripplingBoards, dedup, boardMaxAge, nil))
+	}
+	if len(workableBoards) > 0 {
+		fetchers = append(fetchers, fetcher.NewWorkableFetcher(workableBoards, dedup, boardMaxAge, nil))
+	}
+	fetchers = append(fetchers, fetcher.NewAmazonFetcher([]string{"software-development"}, dedup, boardMaxAge, nil))
+
 	fetchers = append(fetchers, fetcher.NewLinkedInFetcher([]fetcher.LinkedInQuery{
-		{Keywords: "Golang", Location: "India", Pages: 3},
-		{Keywords: "Backend Engineer", Location: "India", Pages: 3},
-		{Keywords: "Full Stack Engineer", Location: "India", Pages: 3},
-		{Keywords: "SDE 2 OR SDE II", Location: "India", Pages: 2},
-		{Keywords: "Node.js React", Location: "India", Pages: 2},
+		{Keywords: "Golang", Location: "India", Pages: 1},
+		{Keywords: "Backend Engineer", Location: "India", Pages: 1},
+		{Keywords: "Full Stack Engineer", Location: "India", Pages: 1},
+		{Keywords: "SDE 2 OR SDE II", Location: "India", Pages: 1},
+		{Keywords: "Node.js React", Location: "India", Pages: 1},
 	}, dedup, "", maxAge, nil))
 
 	return fetchers, nil

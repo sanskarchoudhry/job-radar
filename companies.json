@@ -257,5 +257,25 @@
     "name": "Agoda",
     "ats": "greenhouse",
     "slug": "agoda"
+  },
+  {
+    "name": "Rippling",
+    "ats": "rippling",
+    "slug": "rippling"
+  },
+  {
+    "name": "Genios AI",
+    "ats": "rippling",
+    "slug": "genios-ai"
+  },
+  {
+    "name": "Keywords Studios",
+    "ats": "workable",
+    "slug": "keywords-intl1"
+  },
+  {
+    "name": "Trexquant",
+    "ats": "workable",
+    "slug": "trexquant"
   }
 ]
