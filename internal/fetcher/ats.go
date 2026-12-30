@@ -29,7 +29,7 @@ func defaultHTTPClient(c *http.Client) *http.Client {
 	if c != nil {
 		return c
 	}
-	return &http.Client{Timeout: 12 * time.Second}
+	return &http.Client{Timeout: 20 * time.Second}
 }
 
 func getJSON(ctx context.Context, client *http.Client, targetURL string, dst any) error {
@@ -118,9 +118,9 @@ func (f *GreenhouseFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) 
 	now := time.Now().UTC()
 	var out []domain.RawJob
 	for _, j := range payload.Jobs {
-		postedAt := parseISO8601(j.FirstPublished)
-		if postedAt.IsZero() {
-			postedAt = parseISO8601(j.UpdatedAt)
+		postedAt := parseISO8601(j.UpdatedAt)
+		if first := parseISO8601(j.FirstPublished); first.After(postedAt) {
+			postedAt = first
 		}
 		if !IsWithinAge(postedAt, f.maxAge) {
 			continue
@@ -133,7 +133,7 @@ func (f *GreenhouseFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) 
 			Title:       j.Title,
 			Location:    j.Location.Name,
 			URL:         j.AbsoluteURL,
-			Description: CleanText(j.Content, 3500),
+			Description: CleanText(j.Content, 8000),
 			PostedAt:    postedAt,
 			FetchedAt:   now,
 		}
@@ -180,7 +180,8 @@ func (f *LeverFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 		DescriptionPlain string `json:"descriptionPlain"`
 		CreatedAt        int64  `json:"createdAt"`
 		Categories       struct {
-			Location string `json:"location"`
+			Location     string   `json:"location"`
+			AllLocations []string `json:"allLocations"`
 		} `json:"categories"`
 	}
 	if err := getJSON(ctx, f.client, endpoint, &postings); err != nil {
@@ -198,14 +199,19 @@ func (f *LeverFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 			continue
 		}
 
+		loc := p.Categories.Location
+		if len(p.Categories.AllLocations) > 0 {
+			loc = strings.Join(p.Categories.AllLocations, "; ")
+		}
+
 		raw := domain.RawJob{
 			ID:          "lv-" + p.ID,
 			Source:      "lever",
 			Company:     f.company,
 			Title:       p.Text,
-			Location:    p.Categories.Location,
+			Location:    loc,
 			URL:         p.HostedURL,
-			Description: CleanText(p.DescriptionPlain, 3500),
+			Description: CleanText(p.DescriptionPlain, 8000),
 			PostedAt:    postedAt,
 			FetchedAt:   now,
 		}
@@ -247,12 +253,16 @@ func (f *AshbyFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	endpoint := fmt.Sprintf("%s/posting-api/job-board/%s", f.baseURL, f.slug)
 	var payload struct {
 		Jobs []struct {
-			ID               string `json:"id"`
-			Title            string `json:"title"`
-			JobURL           string `json:"jobUrl"`
-			Location         string `json:"location"`
-			DescriptionPlain string `json:"descriptionPlain"`
-			PublishedAt      string `json:"publishedAt"`
+			ID                 string `json:"id"`
+			Title              string `json:"title"`
+			JobURL             string `json:"jobUrl"`
+			Location           string `json:"location"`
+			DescriptionPlain   string `json:"descriptionPlain"`
+			PublishedAt        string `json:"publishedAt"`
+			IsListed           *bool  `json:"isListed"`
+			SecondaryLocations []struct {
+				Location string `json:"location"`
+			} `json:"secondaryLocations"`
 		} `json:"jobs"`
 	}
 	if err := getJSON(ctx, f.client, endpoint, &payload); err != nil {
@@ -262,9 +272,22 @@ func (f *AshbyFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	now := time.Now().UTC()
 	var out []domain.RawJob
 	for _, j := range payload.Jobs {
+		if j.IsListed != nil && !*j.IsListed {
+			continue
+		}
 		postedAt := parseISO8601(j.PublishedAt)
 		if !IsWithinAge(postedAt, f.maxAge) {
 			continue
+		}
+
+		locs := make([]string, 0, 1+len(j.SecondaryLocations))
+		if strings.TrimSpace(j.Location) != "" {
+			locs = append(locs, strings.TrimSpace(j.Location))
+		}
+		for _, sl := range j.SecondaryLocations {
+			if strings.TrimSpace(sl.Location) != "" {
+				locs = append(locs, strings.TrimSpace(sl.Location))
+			}
 		}
 
 		raw := domain.RawJob{
@@ -272,9 +295,9 @@ func (f *AshbyFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 			Source:      "ashby",
 			Company:     f.company,
 			Title:       j.Title,
-			Location:    j.Location,
+			Location:    strings.Join(locs, "; "),
 			URL:         j.JobURL,
-			Description: CleanText(j.DescriptionPlain, 3500),
+			Description: CleanText(j.DescriptionPlain, 8000),
 			PostedAt:    postedAt,
 			FetchedAt:   now,
 		}
@@ -383,70 +406,102 @@ func (f *WorkdayFetcher) doRequest(ctx context.Context, method, targetURL string
 
 func (f *WorkdayFetcher) Fetch(ctx context.Context) ([]domain.RawJob, error) {
 	searchURL := fmt.Sprintf("%s/wday/cxs/%s/%s/jobs", f.baseURL, f.slug, f.site)
-	reqBody, err := json.Marshal(map[string]any{
-		"appliedFacets": map[string]any{},
-		"limit":         20,
-		"offset":        0,
-		"searchText":    "Software Engineer",
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	rawResp, err := f.doRequest(ctx, http.MethodPost, searchURL, reqBody)
-	if err != nil {
-		return nil, err
-	}
-
-	var searchResp struct {
-		JobPostings []struct {
-			Title         string `json:"title"`
-			ExternalPath  string `json:"externalPath"`
-			LocationsText string `json:"locationsText"`
-			PostedOn      string `json:"postedOn"`
-		} `json:"jobPostings"`
-	}
-	if err := json.Unmarshal(rawResp, &searchResp); err != nil {
-		return nil, err
-	}
-
 	now := time.Now().UTC()
-	var out []domain.RawJob
-	for _, p := range searchResp.JobPostings {
-		if !IsWorkdayWithinAge(p.PostedOn, f.maxAge) {
-			continue
-		}
+	seenPaths := make(map[string]struct{})
+	var (
+		out     []domain.RawJob
+		lastErr error
+		anyOK   bool
+	)
 
-		raw := domain.RawJob{
-			ID:        "wd-" + p.ExternalPath,
-			Source:    "workday",
-			Company:   f.company,
-			Title:     p.Title,
-			Location:  p.LocationsText,
-			URL:       fmt.Sprintf("%s/en-US/%s%s", f.baseURL, f.site, p.ExternalPath),
-			FetchedAt: now,
-		}
-		if !PassesLocalFilter(raw) {
-			continue
-		}
-
-		detailURL := fmt.Sprintf("%s/wday/cxs/%s/%s%s", f.baseURL, f.slug, f.site, p.ExternalPath)
-		if detailBytes, err := f.doRequest(ctx, http.MethodGet, detailURL, nil); err == nil {
-			var detail struct {
-				JobPostingInfo struct {
-					JobDescription string `json:"jobDescription"`
-					ExternalURL    string `json:"externalUrl"`
-				} `json:"jobPostingInfo"`
+	for _, query := range []string{"Software Engineer India", "Backend Engineer India"} {
+		for offset := 0; offset < 60; offset += 20 {
+			reqBody, err := json.Marshal(map[string]any{
+				"appliedFacets": map[string]any{},
+				"limit":         20,
+				"offset":        offset,
+				"searchText":    query,
+			})
+			if err != nil {
+				return nil, err
 			}
-			if json.Unmarshal(detailBytes, &detail) == nil {
-				raw.Description = CleanText(detail.JobPostingInfo.JobDescription, 3500)
-				if detail.JobPostingInfo.ExternalURL != "" {
-					raw.URL = detail.JobPostingInfo.ExternalURL
+
+			rawResp, err := f.doRequest(ctx, http.MethodPost, searchURL, reqBody)
+			if err != nil {
+				lastErr = err
+				break
+			}
+			anyOK = true
+
+			var searchResp struct {
+				JobPostings []struct {
+					Title         string `json:"title"`
+					ExternalPath  string `json:"externalPath"`
+					LocationsText string `json:"locationsText"`
+					PostedOn      string `json:"postedOn"`
+				} `json:"jobPostings"`
+			}
+			if err := json.Unmarshal(rawResp, &searchResp); err != nil {
+				lastErr = err
+				break
+			}
+			if len(searchResp.JobPostings) == 0 {
+				break
+			}
+
+			for _, p := range searchResp.JobPostings {
+				if p.ExternalPath == "" {
+					continue
 				}
+				if _, dup := seenPaths[p.ExternalPath]; dup {
+					continue
+				}
+				seenPaths[p.ExternalPath] = struct{}{}
+
+				if !IsWorkdayWithinAge(p.PostedOn, f.maxAge) {
+					continue
+				}
+
+				raw := domain.RawJob{
+					ID:        "wd-" + p.ExternalPath,
+					Source:    "workday",
+					Company:   f.company,
+					Title:     p.Title,
+					Location:  p.LocationsText,
+					URL:       fmt.Sprintf("%s/en-US/%s%s", f.baseURL, f.site, p.ExternalPath),
+					FetchedAt: now,
+				}
+				if !PassesLocalFilter(raw) {
+					continue
+				}
+
+				detailURL := fmt.Sprintf("%s/wday/cxs/%s/%s%s", f.baseURL, f.slug, f.site, p.ExternalPath)
+				if detailBytes, err := f.doRequest(ctx, http.MethodGet, detailURL, nil); err == nil {
+					var detail struct {
+						JobPostingInfo struct {
+							JobDescription string `json:"jobDescription"`
+							ExternalURL    string `json:"externalUrl"`
+						} `json:"jobPostingInfo"`
+					}
+					if json.Unmarshal(detailBytes, &detail) == nil {
+						raw.Description = CleanText(detail.JobPostingInfo.JobDescription, 8000)
+						if detail.JobPostingInfo.ExternalURL != "" {
+							raw.URL = detail.JobPostingInfo.ExternalURL
+						}
+					}
+				}
+
+				out = append(out, raw)
+			}
+
+			if len(searchResp.JobPostings) < 20 {
+				break
 			}
 		}
+	}
 
-		out = append(out, raw)
+	if !anyOK && lastErr != nil {
+		return nil, lastErr
 	}
 	return out, nil
 }
