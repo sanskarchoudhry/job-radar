@@ -36,6 +36,7 @@ type companyConfig struct {
 
 func main() {
 	since := flag.Duration("since", 2*time.Hour, "only fetch jobs posted within this window (e.g. 1h, 2h, 24h, 0 for all)")
+	linkedinMode := flag.String("linkedin", "auto", "LinkedIn mode: auto (every 3h), on, or off")
 	flag.Parse()
 
 	if err := config.LoadDotEnv(".env"); err != nil {
@@ -74,7 +75,7 @@ func main() {
 		log.Fatalf("init dedup store: %v", err)
 	}
 
-	fetchers, err := buildFetchers("companies.json", dedup, *since)
+	fetchers, err := buildFetchers("companies.json", dedup, *since, *linkedinMode)
 	if err != nil {
 		log.Fatalf("load fetchers: %v", err)
 	}
@@ -176,7 +177,7 @@ func main() {
 	)
 }
 
-func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Duration) ([]domain.JobFetcher, error) {
+func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Duration, linkedinMode string) ([]domain.JobFetcher, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -222,14 +223,29 @@ func buildFetchers(path string, dedup domain.DedupRepository, maxAge time.Durati
 	}
 	fetchers = append(fetchers, fetcher.NewAmazonFetcher([]string{"software-development"}, dedup, boardMaxAge, nil))
 
-	linkedInQueries := []fetcher.LinkedInQuery{
-		{Keywords: "Golang", Location: "India", Pages: 1},
-		{Keywords: "Backend Engineer", Location: "India", Pages: 1},
-		{Keywords: "Full Stack Engineer", Location: "India", Pages: 1},
-		{Keywords: "Software Engineer", Location: "India", Pages: 1},
+	nowUTC := time.Now().UTC()
+	shouldRunLinkedIn := false
+	switch strings.ToLower(strings.TrimSpace(linkedinMode)) {
+	case "on", "true", "1":
+		shouldRunLinkedIn = true
+	case "off", "false", "0":
+		shouldRunLinkedIn = false
+	default:
+		// Run LinkedIn once every 3 hours on the :00-:29 slot.
+		shouldRunLinkedIn = (nowUTC.Hour()%3 == 0 && nowUTC.Minute() < 30)
 	}
-	fmt.Printf("LinkedIn queries: %d (all in 1 slot)\n", len(linkedInQueries))
-	fetchers = append(fetchers, fetcher.NewLinkedInFetcher(linkedInQueries, dedup, "", maxAge, nil))
+	if shouldRunLinkedIn {
+		linkedInQueries := []fetcher.LinkedInQuery{
+			{Keywords: "Golang", Location: "India", Pages: 1},
+			{Keywords: "Backend Engineer", Location: "India", Pages: 1},
+			{Keywords: "Full Stack Engineer", Location: "India", Pages: 1},
+			{Keywords: "Software Engineer", Location: "India", Pages: 1},
+		}
+		fmt.Printf("LinkedIn queries: %d (all in 1 slot)\n", len(linkedInQueries))
+		fetchers = append(fetchers, fetcher.NewLinkedInFetcher(linkedInQueries, dedup, "", maxAge, nil))
+	} else {
+		fmt.Printf("LinkedIn skipped (mode=%s, utc=%s)\n", linkedinMode, nowUTC.Format("15:04"))
+	}
 
 	return fetchers, nil
 }
