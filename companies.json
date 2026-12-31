@@ -277,5 +277,12 @@
     "name": "Trexquant",
     "ats": "workable",
     "slug": "trexquant"
+  },
+  {
+    "name": "JioStar",
+    "ats": "workday",
+    "host": "jiostar.wd102.myworkdayjobs.com",
+    "slug": "jiostar",
+    "site": "JioStar"
   }
 ]
